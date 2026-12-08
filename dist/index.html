@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alphavito Academy</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; align-items: center; justify-content: center; background: #16233f; color: #fff;
+         font-family: "Segoe UI", system-ui, sans-serif; }
+  .box { text-align: center; max-width: 520px; padding: 32px; }
+  .logo { width: 72px; height: 72px; border-radius: 18px; background: #c9a227; color: #16233f; font-weight: 800;
+          font-size: 30px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 18px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  .ar { direction: rtl; font-family: Tahoma, "Segoe UI", sans-serif; opacity: .85; margin: 0 0 18px; }
+  #status { font-size: 15px; color: #d4dceb; min-height: 22px; }
+  .spin { width: 28px; height: 28px; border: 3px solid rgba(255,255,255,.25); border-top-color: #c9a227; border-radius: 50%;
+          margin: 18px auto 0; animation: s 1s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  button { margin-top: 18px; background: #c9a227; color: #16233f; border: 0; border-radius: 9px; padding: 10px 22px;
+           font: 700 15px "Segoe UI", sans-serif; cursor: pointer; display: none; }
+  .err { color: #ffd1d1; }
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="logo">AV</div>
+  <h1>Alphavito Academy</h1>
+  <p class="ar">أكاديمية ألفافيتو</p>
+  <div id="status">Checking for updates…</div>
+  <div class="spin" id="spin"></div>
+  <button id="retry" type="button">Try again</button>
+</div>
+<script>
+  var SITE = "https://academy.alphavito.com";
+  function setStatus(t, isErr) {
+    var s = document.getElementById("status");
+    s.textContent = t;
+    s.className = isErr ? "err" : "";
+  }
+  function fail(msg) {
+    document.getElementById("spin").style.display = "none";
+    document.getElementById("retry").style.display = "inline-block";
+    setStatus(String(msg || "Something went wrong."), true);
+  }
+  function start() {
+    var core = window.__TAURI__.core;
+    document.getElementById("retry").style.display = "none";
+    document.getElementById("spin").style.display = "block";
+    setStatus("Checking for updates…");
+    // An update problem (for example GitHub unreachable) must not stop anyone from working.
+    core.invoke("check_updates").catch(function () {}).then(function () {
+      setStatus("Identifying this computer…");
+      return core.invoke("hardware");
+    }).then(function (id) {
+      setStatus("Connecting to the academy…");
+      return fetch(SITE + "/app/hello", { method: "POST", body: JSON.stringify(id), cache: "no-store" })
+        .catch(function () { throw "Cannot reach the academy. Check your internet connection and try again."; });
+    }).then(function (r) {
+      return r.json().catch(function () { throw "The academy sent an unexpected answer. Try again in a moment."; });
+    }).then(function (j) {
+      if (!j || typeof j.start !== "string" || j.start.indexOf(SITE + "/app/start?") !== 0) throw (j && j.error) || "The academy did not accept this app. Try again later.";
+      setStatus("Opening the academy…");
+      window.location.replace(j.start);
+    }).catch(fail);
+  }
+  document.getElementById("retry").addEventListener("click", start);
+  start();
+</script>
+</body>
+</html>
