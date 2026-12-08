@@ -1,0 +1,100 @@
+name: Build and publish the Windows app
+
+# Run it from the Actions tab ("Run workflow") with a version number such as 1.0.1.
+# It builds the installer, signs it with the Alphavito code-signing certificate, signs the update
+# with the Alphavito update key, and publishes a GitHub release with latest.json. Installed apps
+# pick the new version up the next time they open.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (for example 1.0.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ github.event.inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version and the keys
+        shell: pwsh
+        env:
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          HAS_PFX: ${{ secrets.WINDOWS_CERT_PFX != '' }}
+          HAS_UPD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.0.1" }
+          if (-not $env:PUBKEY) { throw "Repository variable TAURI_UPDATER_PUBKEY is missing" }
+          if ($env:HAS_PFX -ne 'true') { throw "Secret WINDOWS_CERT_PFX is missing" }
+          if ($env:HAS_UPD -ne 'true') { throw "Secret TAURI_SIGNING_PRIVATE_KEY is missing" }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Set the version and the update key
+        shell: pwsh
+        env:
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          (Get-Content src-tauri/Cargo.toml -Raw) -replace '(?m)^version = ".*"$', "version = `"$env:VERSION`"" | Set-Content src-tauri/Cargo.toml -NoNewline
+          $c = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $c.version = $env:VERSION
+          $c.plugins.updater.pubkey = $env:PUBKEY.Trim()
+          $c | ConvertTo-Json -Depth 20 | Set-Content src-tauri/tauri.conf.json
+
+      - name: Icons
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pillow
+          python scripts/make_icon.py app-icon.png
+          npm install --no-audit --no-fund
+          npx tauri icon app-icon.png -o src-tauri/icons
+
+      - name: Code-signing certificate
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+          PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "alphavito-codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+          New-Item -ItemType Directory -Force src-tauri/cert | Out-Null
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($pfx, $env:PFX_PASS)
+          [IO.File]::WriteAllBytes("src-tauri/cert/alphavito-codesign.cer", $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+          "CERT_PATH=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $sign = (Resolve-Path scripts/sign.ps1).Path
+          $conf = @{ bundle = @{ windows = @{ signCommand = @{ cmd = "powershell"; args = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $sign, "%1") } } } }
+          $conf | ConvertTo-Json -Depth 10 | Set-Content src-tauri/tauri.windows.conf.json
+
+      - name: Build, sign and publish
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        with:
+          tagName: v${{ env.VERSION }}
+          releaseName: Alphavito Academy ${{ env.VERSION }}
+          releaseBody: Download the setup file below and run it. Installed apps update themselves automatically.
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+
+      - name: Remove the certificate file
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Force -ErrorAction SilentlyContinue $env:CERT_PATH
