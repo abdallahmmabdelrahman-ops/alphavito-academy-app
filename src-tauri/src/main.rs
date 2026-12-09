@@ -4,9 +4,15 @@
 //    file that is not signed with the Alphavito update key).
 // 2. It reads the BIOS serial, the motherboard serial and the Windows machine ID, and hashes them
 //    together. Only the hash leaves the computer.
-// 3. The start-up page sends the hash to the academy (/app/hello), gets a one-time link back and opens
-//    the academy in the window. The academy binds the person's "exam computer" to that hash.
-// 4. While an exam page is open the window is full screen, kept on top, hidden from screenshots,
+// 3. On first start it creates this computer's security key (ECDSA P-256) in the TPM security chip, or,
+//    on a computer without one, in Windows' protected key store. The private half can never be
+//    exported. Only the public half (the app's certificate) is sent to the academy.
+// 4. The start-up page asks the academy for a one-time challenge, signs it with the key and sends the
+//    signature, the public key and the hardware hash to /app/hello. The academy checks the signature,
+//    gets a one-time link back and opens the academy in the window. The academy binds the person's
+//    "exam computer" to the key and the hash together: a different key or computer is refused until
+//    an administrator resets it.
+// 5. While an exam page is open the window is full screen, kept on top, hidden from screenshots,
 //    screen recording and screen sharing, and copy / paste / print are blocked. Leaving the window is
 //    reported to the academy.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -101,6 +107,153 @@ fn hardware_hash() -> Result<String, String> {
     Ok(sha256_hex("alphavito-academy|development"))
 }
 
+// ---------- security key (the app's certificate) ----------
+
+#[cfg(windows)]
+mod devkey {
+    use sha2::{Digest, Sha256};
+    use windows_sys::core::{HRESULT, PCWSTR};
+    use windows_sys::Win32::Foundation::{NTE_BAD_KEYSET, NTE_EXISTS, NTE_NOT_FOUND};
+    use windows_sys::Win32::Security::Cryptography::{
+        NCryptCreatePersistedKey, NCryptExportKey, NCryptFinalizeKey, NCryptFreeObject, NCryptOpenKey,
+        NCryptOpenStorageProvider, NCryptSignHash, BCRYPT_ECCPUBLIC_BLOB, BCRYPT_ECDSA_P256_ALGORITHM,
+        MS_KEY_STORAGE_PROVIDER, MS_PLATFORM_CRYPTO_PROVIDER, NCRYPT_KEY_HANDLE, NCRYPT_PROV_HANDLE,
+        NCRYPT_SILENT_FLAG,
+    };
+
+    const KEY_NAME: &str = "Alphavito Academy device key v1";
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn missing(code: HRESULT) -> bool {
+        code == NTE_BAD_KEYSET || code == NTE_NOT_FOUND
+    }
+
+    struct Prov(NCRYPT_PROV_HANDLE);
+    impl Drop for Prov {
+        fn drop(&mut self) {
+            unsafe { NCryptFreeObject(self.0) };
+        }
+    }
+    pub struct Key(NCRYPT_KEY_HANDLE, &'static str);
+    impl Drop for Key {
+        fn drop(&mut self) {
+            unsafe { NCryptFreeObject(self.0) };
+        }
+    }
+
+    fn provider(name: PCWSTR) -> Result<Prov, HRESULT> {
+        let mut h: NCRYPT_PROV_HANDLE = 0;
+        let r = unsafe { NCryptOpenStorageProvider(&mut h, name, 0) };
+        if r == 0 { Ok(Prov(h)) } else { Err(r) }
+    }
+
+    fn open(p: &Prov) -> Result<Option<NCRYPT_KEY_HANDLE>, HRESULT> {
+        let name = wide(KEY_NAME);
+        let mut k: NCRYPT_KEY_HANDLE = 0;
+        let r = unsafe { NCryptOpenKey(p.0, &mut k, name.as_ptr(), 0, NCRYPT_SILENT_FLAG) };
+        if r == 0 { Ok(Some(k)) } else if missing(r) { Ok(None) } else { Err(r) }
+    }
+
+    fn create(p: &Prov) -> Result<NCRYPT_KEY_HANDLE, HRESULT> {
+        let name = wide(KEY_NAME);
+        let mut k: NCRYPT_KEY_HANDLE = 0;
+        // Not exportable (the default for a persisted key): the private half never leaves the store.
+        let r = unsafe { NCryptCreatePersistedKey(p.0, &mut k, BCRYPT_ECDSA_P256_ALGORITHM, name.as_ptr(), 0, 0) };
+        if r != 0 {
+            return Err(r);
+        }
+        let r = unsafe { NCryptFinalizeKey(k, NCRYPT_SILENT_FLAG) };
+        if r != 0 {
+            unsafe { NCryptFreeObject(k) };
+            return Err(r);
+        }
+        Ok(k)
+    }
+
+    /// Opens this computer's key, creating it on first use: in the TPM chip when there is one,
+    /// otherwise in Windows' software key store (protected by Windows for this user).
+    pub fn load() -> Result<Key, String> {
+        let tpm = provider(MS_PLATFORM_CRYPTO_PROVIDER).ok();
+        let soft = provider(MS_KEY_STORAGE_PROVIDER).map_err(|e| format!("Windows key store unavailable (0x{:08X}).", e as u32))?;
+        if let Some(p) = &tpm {
+            // A TPM that exists but does not answer must not lead to a new key (that would lock the person out).
+            match open(p) {
+                Ok(Some(k)) => return Ok(Key(k, "tpm")),
+                Ok(None) => {}
+                Err(e) => return Err(format!("The security chip (TPM) did not answer (0x{:08X}). Restart the computer and try again.", e as u32)),
+            }
+        }
+        match open(&soft) {
+            Ok(Some(k)) => return Ok(Key(k, "file")),
+            Ok(None) => {}
+            Err(e) => return Err(format!("The Windows key store did not answer (0x{:08X}).", e as u32)),
+        }
+        if let Some(p) = &tpm {
+            match create(p) {
+                Ok(k) => return Ok(Key(k, "tpm")),
+                Err(e) if e == NTE_EXISTS => {
+                    if let Ok(Some(k)) = open(p) { return Ok(Key(k, "tpm")); }
+                }
+                Err(_) => {} // TPM 1.2 or no ECC support: use the software store.
+            }
+        }
+        match create(&soft) {
+            Ok(k) => Ok(Key(k, "file")),
+            Err(e) if e == NTE_EXISTS => open(&soft).ok().flatten().map(|k| Key(k, "file")).ok_or_else(|| "The Windows key store did not answer.".into()),
+            Err(e) => Err(format!("Could not create this computer's security key (0x{:08X}).", e as u32)),
+        }
+    }
+
+    impl Key {
+        pub fn store(&self) -> &'static str {
+            self.1
+        }
+
+        /// The public key as an uncompressed P-256 point: 04 || X || Y (65 bytes).
+        pub fn public(&self) -> Result<Vec<u8>, String> {
+            let mut buf = [0u8; 128];
+            let mut n: u32 = 0;
+            let r = unsafe { NCryptExportKey(self.0, 0, BCRYPT_ECCPUBLIC_BLOB, std::ptr::null(), buf.as_mut_ptr(), buf.len() as u32, &mut n, 0) };
+            if r != 0 || n != 72 {
+                return Err(format!("Could not read the public key (0x{:08X}).", r as u32));
+            }
+            // BCRYPT_ECCKEY_BLOB: magic (4) + key size (4) + X (32) + Y (32).
+            let mut out = vec![4u8];
+            out.extend_from_slice(&buf[8..72]);
+            Ok(out)
+        }
+
+        /// ECDSA P-256 / SHA-256 signature, r || s (64 bytes).
+        pub fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, String> {
+            let hash = Sha256::digest(msg);
+            let mut sig = [0u8; 64];
+            let mut n: u32 = 0;
+            let r = unsafe { NCryptSignHash(self.0, std::ptr::null(), hash.as_ptr(), hash.len() as u32, sig.as_mut_ptr(), 64, &mut n, NCRYPT_SILENT_FLAG) };
+            if r != 0 || n != 64 {
+                return Err(format!("Could not sign with the security key (0x{:08X}).", r as u32));
+            }
+            Ok(sig.to_vec())
+        }
+    }
+}
+
+/// Signs the academy's one-time challenge with this computer's key.
+#[cfg(windows)]
+fn device_proof_blocking(chal: String, hw: String) -> Result<serde_json::Value, String> {
+    let key = devkey::load()?;
+    let public = key.public()?;
+    let sig = key.sign(format!("alphavito-app-v1|{chal}|{hw}").as_bytes())?;
+    Ok(serde_json::json!({ "pub": hex::encode(public), "sig": hex::encode(sig), "store": key.store() }))
+}
+
+#[cfg(not(windows))]
+fn device_proof_blocking(_chal: String, _hw: String) -> Result<serde_json::Value, String> {
+    Err("The security key is only available on Windows.".into())
+}
+
 // ---------- updates ----------
 
 /// Returns true when an update was installed (the app then restarts into the new version).
@@ -144,6 +297,17 @@ async fn hardware() -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "hw": hw, "ver": VERSION }))
 }
 
+/// Signs the academy's one-time challenge with this computer's security key (created on first use).
+#[tauri::command]
+async fn device_proof(chal: String, hw: String) -> Result<serde_json::Value, String> {
+    if chal.len() > 200 || !chal.chars().all(|c| c.is_ascii_hexdigit() || c == '~') || hw.len() != 64 || !hw.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Bad challenge from the academy.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || device_proof_blocking(chal, hw))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 // ---------- exam lockdown ----------
 
 /// Hide the window from screenshots, screen recording and screen sharing (shows as black).
@@ -182,8 +346,8 @@ const LOCKDOWN_JS: &str = r#"
 (function () {
   if (location.hostname !== "academy.alphavito.com") return;
   function inExam() { return location.pathname === "/exam" || location.pathname.indexOf("/exam/") === 0; }
-  function stop(e) { if (inExam()) { e.preventDefault(); e.stopPropagation(); return false; } }
-  ["copy", "cut", "paste", "contextmenu", "dragstart", "selectstart"].forEach(function (t) {
+  function stop(e) { if (inExam()) { e.preventDefault(); return false; } }
+  ["copy", "cut", "paste", "contextmenu", "selectstart"].forEach(function (t) {
     document.addEventListener(t, function (e) {
       var tag = (e.target && e.target.tagName) || "";
       if (t === "selectstart" && (tag === "INPUT" || tag === "TEXTAREA")) return;
@@ -269,7 +433,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![check_updates, hardware])
+        .invoke_handler(tauri::generate_handler![check_updates, hardware, device_proof])
         .setup(|app| {
             build_main_window(app.handle())?;
             Ok(())
