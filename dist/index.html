@@ -47,8 +47,13 @@
     document.getElementById("retry").style.display = "none";
     document.getElementById("spin").style.display = "block";
     setStatus("Checking for updates…");
-    // An update problem (for example GitHub unreachable) must not stop anyone from working.
-    core.invoke("check_updates").catch(function () {}).then(function () {
+    // The app must be up to date before it opens the academy. A newer signed release is installed
+    // first (the app then restarts into it). If the check cannot be made, the app stops here with
+    // "Try again", so nobody can skip an update by blocking the connection.
+    core.invoke("check_updates").catch(function () {
+      throw "Could not check for app updates. Check your internet connection and press Try again. / تعذّر التحقق من وجود تحديث للتطبيق. تحقّق من اتصالك بالإنترنت ثم اضغط Try again.";
+    }).then(function (installed) {
+      if (installed) { setStatus("Restarting with the new version…"); return new Promise(function () {}); }
       setStatus("Identifying this computer…");
       return core.invoke("hardware");
     }).then(function (id) {
