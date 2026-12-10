@@ -10,13 +10,20 @@ updates install quietly.
 ## What the app does
 
 - **Signs you in** to the academy in its own window and **keeps itself up to date**: every time it
-  opens it checks this repository for a newer release, verifies its signature and installs it.
+  opens it checks this repository for a newer release, verifies its signature and installs it before
+  it opens the academy. If the check cannot be made (for example no internet), it stops with
+  **Try again** rather than opening an old version.
 - **Binds you to one exam computer.** It reads the BIOS serial, the motherboard serial and the Windows
   machine ID and sends only a one-way hash of them. Your first computer becomes your exam computer;
   any other one waits for the administrator's approval.
 - **Protects the exam.** While an exam is open the window is full screen and on top, it shows as
   black in screenshots, screen recordings and screen sharing, copy / paste / print are blocked, and
-  leaving the window is recorded.
+  leaving the window is recorded. When the exam starts, the screen-capture, meeting and remote-control
+  programs from the Safe Exam Browser block-list must be closed (the app offers to close them), and
+  they are closed again if started during the exam. Only the arrow keys and the mouse work; Print
+  Screen, Win + Shift + S, copy, cut, Alt + Tab and every other key are blocked, and the clipboard is
+  kept empty. The exam does not run in a virtual machine or over Remote Desktop. Blocked attempts are
+  reported to the academy. The block-list is in `src-tauri/src/lockdown.rs`.
 
 ## Security of updates
 
@@ -31,6 +38,10 @@ stored only as encrypted GitHub Actions secrets.
    it lists under **Settings → Secrets and variables → Actions**.
 2. **Actions → Build and publish the Windows app → Run workflow**, enter the new version (for example
    `1.0.1`). The release appears under Releases when the build finishes (about 15 minutes).
+   Tick **Test build** to publish it as a pre-release: you can download and try the installer, but
+   installed apps do not update to it. When it works, open that release on GitHub, choose **Edit**,
+   untick **Set as a pre-release**, tick **Set as the latest release** and save: installed apps then
+   update to it the next time they open.
 
 ## Source
 

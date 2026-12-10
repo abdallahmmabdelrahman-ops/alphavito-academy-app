@@ -10,6 +10,10 @@ on:
       version:
         description: "Version to publish (for example 1.0.1)"
         required: true
+      test_build:
+        description: "Test build: publish as a pre-release that installed apps do not update to"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -91,7 +95,7 @@ jobs:
           releaseName: Alphavito Academy ${{ env.VERSION }}
           releaseBody: Download the setup file below and run it. Installed apps update themselves automatically.
           releaseDraft: false
-          prerelease: false
+          prerelease: ${{ github.event.inputs.test_build == 'true' }}
           includeUpdaterJson: true
 
       - name: Remove the certificate file

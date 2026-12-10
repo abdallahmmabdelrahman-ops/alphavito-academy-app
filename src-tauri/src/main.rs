@@ -15,9 +15,17 @@
 // 5. While an exam page is open the window is full screen, kept on top, hidden from screenshots,
 //    screen recording and screen sharing, and copy / paste / print are blocked. Leaving the window is
 //    reported to the academy.
+// 6. When an exam starts the app also (see lockdown.rs): closes the screen-capture, meeting and
+//    remote-control programs from the academy's Safe Exam Browser block-list (after the person agrees),
+//    closes them again if they are started during the exam, lets only the arrow keys and the mouse
+//    work, keeps the clipboard empty, and refuses to run the exam in a virtual machine or over remote
+//    desktop. Blocked attempts are reported to the academy.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+mod lockdown;
 
 use sha2::{Digest, Sha256};
 use tauri::webview::PageLoadEvent;
@@ -38,6 +46,8 @@ const ALLOWED_HOSTS: &[&str] = &[
 ];
 
 static IN_EXAM: AtomicBool = AtomicBool::new(false);
+/// True while the app's own exam-start message is on screen (it takes focus from the exam window).
+static DIALOG: AtomicBool = AtomicBool::new(false);
 
 fn user_agent() -> String {
     format!(
@@ -258,7 +268,12 @@ fn device_proof_blocking(_chal: String, _hw: String) -> Result<serde_json::Value
 
 /// Returns true when an update was installed (the app then restarts into the new version).
 async fn install_update(app: &AppHandle) -> Result<bool, String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
+    // HTTPS only, signature checked against the Alphavito update key, newer versions only.
+    let updater = app
+        .updater_builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
     match updater.check().await {
         Ok(Some(update)) => {
             if let Some(w) = app.get_webview_window("main") {
@@ -331,8 +346,190 @@ fn set_exam_mode(w: &WebviewWindow, on: bool) {
     set_capture_block(w, on);
     let _ = w.set_always_on_top(on);
     let _ = w.set_fullscreen(on);
+    lockdown::set_active(on);
+    #[cfg(windows)]
+    {
+        if on {
+            lockdown::begin();
+            let app = w.app_handle().clone();
+            std::thread::spawn(move || exam_start_checks(app, lockdown::generation()));
+        } else {
+            lockdown::end();
+        }
+    }
     if !on {
         let _ = w.maximize();
+    }
+}
+
+// ---------- exam start checks (Windows) ----------
+
+const TITLE: &str = "Alphavito Academy";
+
+#[cfg(windows)]
+fn hwnd_of(app: &AppHandle) -> isize {
+    app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0)
+}
+
+/// Takes the person out of the exam page (the academy keeps their saved answers).
+fn leave_exam(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        if let Ok(u) = url::Url::parse(&format!("https://{SITE_HOST}/")) {
+            let _ = w.navigate(u);
+        }
+    }
+}
+
+/// Shows an app message without it counting as leaving the exam window.
+#[cfg(windows)]
+fn dialog<T>(f: impl FnOnce() -> T) -> T {
+    DIALOG.store(true, Ordering::SeqCst);
+    let r = f();
+    DIALOG.store(false, Ordering::SeqCst);
+    if let Some(w) = APP.get().and_then(|a| a.get_webview_window("main")) {
+        let _ = w.set_focus();
+    }
+    r
+}
+
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// Virtual machine maker or model, if this Windows runs in one.
+#[cfg(windows)]
+fn virtual_machine() -> Option<String> {
+    let con = wmi::WMIConnection::new().ok()?;
+    let maker = wmi_value(&con, "SELECT Manufacturer FROM Win32_ComputerSystem", "Manufacturer");
+    let model = wmi_value(&con, "SELECT Model FROM Win32_ComputerSystem", "Model");
+    let both = format!("{maker} {model}").to_lowercase();
+    const SIGNS: &[&str] = &[
+        "virtual machine", "vmware", "virtualbox", "innotek", "qemu", "kvm", "bochs", "parallels", "xen", "hvm domu",
+    ];
+    if SIGNS.iter().any(|s| both.contains(s)) { Some(format!("{maker} {model}").trim().to_string()) } else { None }
+}
+
+#[cfg(windows)]
+fn exam_start_checks(app: AppHandle, gen: u64) {
+    let same = || lockdown::active() && lockdown::generation() == gen;
+    let hwnd = hwnd_of(&app);
+
+    if lockdown::remote_session() {
+        report(&app, "capture");
+        dialog(|| lockdown::tell(hwnd, TITLE, "The exam cannot be taken over Remote Desktop. Sit the exam at the computer itself.\n\nلا يمكن أداء الاختبار عبر سطح المكتب البعيد. أدِّ الاختبار على الجهاز نفسه."));
+        if same() {
+            leave_exam(&app);
+        }
+        return;
+    }
+    if let Some(vm) = virtual_machine() {
+        report(&app, "capture");
+        let msg = format!("The exam cannot be taken in a virtual machine ({vm}). Use your own computer.\n\nلا يمكن أداء الاختبار داخل جهاز افتراضي. استخدم جهازك الفعلي.");
+        dialog(|| lockdown::tell(hwnd, TITLE, &msg));
+        if same() {
+            leave_exam(&app);
+        }
+        return;
+    }
+    if !same() {
+        return;
+    }
+
+    let found = lockdown::running_programs();
+    let helpers: Vec<_> = found.iter().filter(|f| f.tier == lockdown::Tier::Helper).cloned().collect();
+    let _ = lockdown::close(&helpers);
+    let must: Vec<_> = found.into_iter().filter(|f| f.tier == lockdown::Tier::Program).collect();
+    if !must.is_empty() {
+        let mut names: Vec<String> = must.iter().map(|f| f.name.clone()).collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        let list = names.iter().map(|n| format!("  • {n}")).collect::<Vec<_>>().join("\n");
+        let msg = format!(
+            "These programs can record or share the screen and must be closed for the exam:\n\n{list}\n\n\
+             OK closes them now (save your work in them first). Cancel leaves the exam.\n\n\
+             هذه البرامج يمكنها تسجيل الشاشة أو مشاركتها ويجب إغلاقها أثناء الاختبار. اضغط OK لإغلاقها الآن، أو Cancel لمغادرة الاختبار."
+        );
+        let ok = dialog(|| lockdown::ask(hwnd, TITLE, &msg));
+        if !same() {
+            return;
+        }
+        if !ok {
+            return leave_exam(&app);
+        }
+        let stuck = lockdown::close(&must);
+        if !stuck.is_empty() {
+            let msg = format!(
+                "Windows did not let the app close: {}. Close it yourself (or restart the computer), then open the exam again.\n\n\
+                 لم يسمح ويندوز للتطبيق بإغلاق البرنامج. أغلقه بنفسك أو أعد تشغيل الجهاز، ثم افتح الاختبار مرة أخرى.",
+                stuck.join(", ")
+            );
+            dialog(|| lockdown::tell(hwnd, TITLE, &msg));
+            if same() {
+                leave_exam(&app);
+            }
+            return;
+        }
+    }
+    if same() {
+        lockdown::clear_clipboard();
+        lockdown::watch();
+    }
+}
+
+/// Sends a security event to the academy from the exam page (the academy e-mails the administrators).
+fn report(app: &AppHandle, kind: &str) {
+    if let Some(w) = app.get_webview_window("main") {
+        let js = format!(
+            "(function(){{try{{if(location.hostname!=='{SITE_HOST}')return;fetch('/security/event',{{method:'POST',credentials:'same-origin',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{kind:'{kind}',page:'exam',tz:Intl.DateTimeFormat().resolvedOptions().timeZone||''}})}});}}catch(e){{}}}})();"
+        );
+        let _ = w.eval(&js);
+    }
+}
+
+/// A short warning at the top of the exam page.
+fn banner(app: &AppHandle, text: &str) {
+    if let Some(w) = app.get_webview_window("main") {
+        let t = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
+        let js = format!(
+            "(function(){{var d=document.createElement('div');d.style.cssText='position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:2147483647;background:#a62626;color:#fff;padding:12px 18px;border-radius:10px;font:600 15px system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:80vw';d.textContent={t};document.body&&document.body.appendChild(d);setTimeout(function(){{d.remove();}},7000);}})();"
+        );
+        let _ = w.eval(&js);
+    }
+}
+
+/// Turns lockdown events into reports to the academy, at most one of each kind every 20 seconds.
+fn report_events(app: AppHandle, rx: std::sync::mpsc::Receiver<lockdown::Event>) {
+    use lockdown::Event;
+    let mut last: std::collections::HashMap<&'static str, Instant> = std::collections::HashMap::new();
+    for e in rx {
+        if !IN_EXAM.load(Ordering::SeqCst) {
+            continue;
+        }
+        let kind: &'static str = match &e {
+            Event::PrintScreen => "printscreen",
+            Event::Snip => "snip",
+            Event::Copy => "copy",
+            Event::Closed(_) | Event::CannotClose(_) | Event::Remote => "capture",
+        };
+        match &e {
+            Event::Closed(n) => banner(&app, &format!("{n} was closed: screen capture is not allowed during the exam. This has been recorded. / تم إغلاق {n}: تصوير الشاشة غير مسموح أثناء الاختبار وتم تسجيل ذلك.")),
+            Event::PrintScreen | Event::Snip => banner(&app, "Screenshots are blocked during the exam. This has been recorded. / تصوير الشاشة ممنوع أثناء الاختبار وتم تسجيل ذلك."),
+            Event::Copy => banner(&app, "Copying is blocked during the exam. / النسخ ممنوع أثناء الاختبار."),
+            Event::CannotClose(n) => {
+                #[cfg(windows)]
+                {
+                    let hwnd = hwnd_of(&app);
+                    let msg = format!("{n} can record the screen and Windows did not let the app close it, so the exam has been closed. Close {n}, then open the exam again.\n\nلم يتمكن التطبيق من إغلاق {n}، لذلك أُغلق الاختبار. أغلق البرنامج ثم افتح الاختبار مرة أخرى.");
+                    dialog(|| lockdown::tell(hwnd, TITLE, &msg));
+                }
+                leave_exam(&app);
+            }
+            Event::Remote => leave_exam(&app),
+        }
+        let now = Instant::now();
+        if last.get(kind).map(|t| now.duration_since(*t) < Duration::from_secs(20)).unwrap_or(false) {
+            continue;
+        }
+        last.insert(kind, now);
+        report(&app, kind);
     }
 }
 
@@ -420,7 +617,7 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             api.prevent_close();
             let _ = w2.eval("alert('Submit or finish the exam before closing the app.\\nأنهِ الاختبار قبل إغلاق التطبيق.')");
         }
-        WindowEvent::Focused(false) if IN_EXAM.load(Ordering::SeqCst) => {
+        WindowEvent::Focused(false) if IN_EXAM.load(Ordering::SeqCst) && !DIALOG.load(Ordering::SeqCst) => {
             let _ = w2.eval(LEFT_EXAM_JS);
             let _ = w2.set_focus();
         }
@@ -435,6 +632,10 @@ fn main() {
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![check_updates, hardware, device_proof])
         .setup(|app| {
+            let _ = APP.set(app.handle().clone());
+            let rx = lockdown::events();
+            let h = app.handle().clone();
+            std::thread::spawn(move || report_events(h, rx));
             build_main_window(app.handle())?;
             Ok(())
         })
