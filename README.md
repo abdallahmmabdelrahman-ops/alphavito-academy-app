@@ -75,8 +75,9 @@ stored only as encrypted GitHub Actions secrets.
 
 ## Turning on the Mac app (owner, one time)
 
-The Mac build runs only when the repository **variable** `MAC_BUILD` is `true`. Once it is on, every
-release includes the Mac app, so installed Macs always find their update.
+**Test build** releases always include the Mac app. Normal releases include it only when the
+repository **variable** `MAC_BUILD` is `true`; once it is on, every release includes the Mac app, so
+installed Macs always find their update.
 
 To publish it for everyone, macOS requires the app to be signed with an Apple **Developer ID**
 certificate and notarized by Apple; otherwise macOS refuses to open it with a warning that only
@@ -95,6 +96,8 @@ turned on again after every update, and the keychain may ask for the Mac passwor
    - `APPLE_ID`, `APPLE_PASSWORD` (the app-specific password) and `APPLE_TEAM_ID`
 5. Add the variable `MAC_BUILD` = `true`.
 
-Before step 4 you can already try the Mac app: with `MAC_BUILD` on, **Test build** releases include
-an ad-hoc signed Mac app (not notarized), which a non-test release refuses.
+Before these steps you can already try the Mac app: **Test build** releases include an ad-hoc signed
+Mac app (not notarized). A normal release with `MAC_BUILD` on refuses to build it without the Apple
+secrets. Leave `MAC_BUILD` off until then, because installed Macs need every normal release to
+include their update.
 

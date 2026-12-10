@@ -3,8 +3,8 @@ name: Build and publish the app
 # Run it from the Actions tab ("Run workflow") with a version number such as 1.0.1.
 # It builds the Windows installer, signs it with the Alphavito code-signing certificate, signs the
 # update with the Alphavito update key, and puts it in a draft GitHub release with latest.json.
-# When the repository variable MAC_BUILD is "true" it then builds the Mac app (Apple Silicon and
-# Intel) into the same release. Only when every build has succeeded is the release published, so
+# Test builds, and every release once the repository variable MAC_BUILD is "true", then build the
+# Mac app (Apple Silicon and Intel) into the same release. Only when every build has succeeded is the release published, so
 # latest.json never points Windows or Mac apps at a release that lacks their file. Installed apps
 # pick the new version up the next time they open.
 on:
@@ -110,10 +110,11 @@ jobs:
         run: Remove-Item -Force -ErrorAction SilentlyContinue $env:CERT_PATH
 
   macos:
-    # Turned on by the repository variable MAC_BUILD = true (Settings → Secrets and variables →
-    # Actions → Variables). Runs after Windows so the two never write latest.json at the same time.
+    # Always in a Test build; in a normal release only once the repository variable MAC_BUILD = true
+    # (Settings → Secrets and variables → Actions → Variables). Runs after Windows so the two never
+    # write latest.json at the same time.
     needs: windows
-    if: vars.MAC_BUILD == 'true'
+    if: vars.MAC_BUILD == 'true' || github.event.inputs.test_build == 'true'
     runs-on: macos-latest
     strategy:
       max-parallel: 1
