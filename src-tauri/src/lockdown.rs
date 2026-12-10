@@ -1,4 +1,4 @@
-// Exam lockdown on Windows: what runs while an exam page is open.
+// Exam lockdown on Windows (and, further down, on macOS): what runs while an exam page is open.
 //
 // - Capture programs: the screen recorders, snipping tools, meeting and remote-control programs from
 //   the academy's Safe Exam Browser (.seb) block-list, plus a few common ones it does not name, are
@@ -11,6 +11,9 @@
 //
 // Everything stops when the exam page closes. The keyboard hook belongs to this process, so if the
 // app is closed or crashes Windows removes it at once and the keyboard works again.
+
+// Each platform uses only its own half of this file.
+#![allow(dead_code)]
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -140,10 +143,100 @@ fn key_event(m: &mut Mods, vk: u32, down: bool) -> Option<Event> {
 
 /// Changes each time an exam starts or ends, so work started for one exam stops for the next.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+#[allow(dead_code)]
 static WATCHING: AtomicBool = AtomicBool::new(false);
 
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
+}
+
+// ---------- macOS ----------
+
+/// The same block-list for macOS, as the programs are called on a Mac. Each entry is matched,
+/// case-insensitively, against the program's own name and the name of the app it belongs to
+/// ("zoom.us" also covers Zoom's screen-sharing helper inside zoom.us.app). An entry ending in "*"
+/// matches every name that starts with it ("Camtasia*" covers "Camtasia 2024").
+pub const MAC_SEB_LIST: &[&str] = &[
+    // obs*.exe, Camtasia, CamRecorder, Snagit, TSCHelp
+    "OBS", "obs", "Camtasia*", "Snagit*", "SnagitHelper*",
+    // Loom, Debut, VLC, Zoom, Teams, Discord, TeamViewer, AnyDesk, mstsc (Remote Desktop / Windows App)
+    "Loom", "Debut", "VLC", "zoom.us", "Microsoft Teams*", "MSTeams", "Discord", "TeamViewer*", "AnyDesk",
+    "Microsoft Remote Desktop", "Windows App",
+    // Snipping Tool / Screen Sketch: the Mac's own screenshot app and its Shift-Command-5 toolbar
+    "Screenshot", "screencaptureui",
+];
+
+/// Common Mac capture, meeting and remote-control programs that the .seb list does not name.
+pub const MAC_EXTRA_LIST: &[&str] = &[
+    "QuickTime Player", "CleanShot X", "Kap", "Gyazo", "Lightshot Screenshot", "Monosnap", "Skitch",
+    "Greenshot", "ScreenFlow", "Capto", "Screen Studio", "Movavi Screen Recorder*", "ApowerREC",
+    "Ecamm Live", "Streamlabs*", "XSplit*", "Skype", "Webex", "Cisco Webex Meetings", "GoTo*", "FaceTime",
+    "RustDesk", "Parsec", "Splashtop Streamer", "Supremo", "Jump Desktop Connect", "VNC Server",
+    "ChromeRemoteDesktopHost", "remoting_me2me_host", "Screen Sharing", "Remote Desktop",
+];
+
+fn mac_entry_matches(entry: &str, name: &str) -> bool {
+    match entry.strip_suffix('*') {
+        Some(prefix) => name.len() >= prefix.len() && name[..prefix.len()].eq_ignore_ascii_case(prefix),
+        None => entry.eq_ignore_ascii_case(name),
+    }
+}
+
+/// The program's own name and the app it belongs to (the outermost "X.app" in its path).
+pub fn mac_names(path: &str) -> (String, Option<String>) {
+    let exe = path.rsplit('/').next().unwrap_or(path).to_string();
+    let app = path
+        .split('/')
+        .find_map(|c| c.strip_suffix(".app").filter(|n| !n.is_empty()))
+        .map(|n| n.to_string());
+    (exe, app)
+}
+
+/// Is this Mac program on the block-list? On a Mac every match must be closed.
+pub fn classify_mac(path: &str) -> Option<Tier> {
+    let (exe, app) = mac_names(path);
+    let hit = |n: &str| MAC_SEB_LIST.iter().chain(MAC_EXTRA_LIST.iter()).any(|e| mac_entry_matches(e, n));
+    if hit(&exe) || app.as_deref().map(hit).unwrap_or(false) {
+        Some(Tier::Program)
+    } else {
+        None
+    }
+}
+
+/// Mac key codes (Carbon kVK_*).
+pub const MK_LEFT: i64 = 123;
+pub const MK_RIGHT: i64 = 124;
+pub const MK_DOWN: i64 = 125;
+pub const MK_UP: i64 = 126;
+const MK_C: i64 = 8;
+const MK_X: i64 = 7;
+const MK_3: i64 = 20;
+const MK_4: i64 = 21;
+const MK_5: i64 = 23;
+const MK_6: i64 = 22;
+
+pub const MF_SHIFT: u64 = 0x0002_0000;
+pub const MF_CONTROL: u64 = 0x0004_0000;
+pub const MF_OPTION: u64 = 0x0008_0000;
+pub const MF_COMMAND: u64 = 0x0010_0000;
+
+/// During an exam only the plain arrow keys work on a Mac. Command, Control and Option with an
+/// arrow switch desktops or windows, so those are blocked too (Shift is allowed).
+pub fn mac_key_allowed(code: i64, flags: u64) -> bool {
+    matches!(code, MK_LEFT | MK_RIGHT | MK_DOWN | MK_UP) && flags & (MF_COMMAND | MF_CONTROL | MF_OPTION) == 0
+}
+
+/// What a blocked Mac key press means, for reporting.
+pub fn mac_key_event(code: i64, flags: u64) -> Option<Event> {
+    let cmd = flags & MF_COMMAND != 0;
+    let shift = flags & MF_SHIFT != 0;
+    match code {
+        // Shift-Command-3 (whole screen), -4 (area), -5 (toolbar), -6 (Touch Bar)
+        MK_3 if cmd && shift => Some(Event::PrintScreen),
+        MK_4 | MK_5 | MK_6 if cmd && shift => Some(Event::Snip),
+        MK_C | MK_X if cmd => Some(Event::Copy),
+        _ => None,
+    }
 }
 
 #[cfg(windows)]
@@ -400,6 +493,339 @@ mod sys {
     }
 }
 
+// ---------- macOS lockdown ----------
+//
+// - Capture programs: listed with `ps` every 0.7 seconds and closed (only this person's own programs:
+//   macOS does not let an app close other users' programs).
+// - Keyboard: a keyboard event tap lets only the plain arrow keys through. macOS allows this only
+//   after the person turns Alphavito Academy on under System Settings → Privacy & Security →
+//   Accessibility; without it the exam does not start. The tap belongs to this process, so it goes
+//   away when the app closes or crashes.
+// - Clipboard: emptied at the start and whenever anything puts something on it.
+// - Remote control: macOS Screen Sharing / Remote Management (screensharingd) refuses the exam.
+#[cfg(target_os = "macos")]
+pub use mac::*;
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use core_foundation::base::TCFType;
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::string::CFString;
+    use core_foundation_sys::base::{CFRelease, CFTypeRef};
+    use core_foundation_sys::dictionary::CFDictionaryRef;
+    use core_foundation_sys::mach_port::{CFMachPortCreateRunLoopSource, CFMachPortInvalidate, CFMachPortRef};
+    use core_foundation_sys::runloop::{
+        kCFRunLoopCommonModes, CFRunLoopAddSource, CFRunLoopGetCurrent, CFRunLoopRef, CFRunLoopRun, CFRunLoopStop,
+    };
+    use core_foundation_sys::string::CFStringRef;
+    use std::ffi::c_void;
+    use std::process::Command;
+    use std::sync::atomic::AtomicPtr;
+    use std::time::Duration;
+
+    type CGEventRef = *mut c_void;
+    type TapCallback = extern "C" fn(*mut c_void, u32, CGEventRef, *mut c_void) -> CGEventRef;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventTapCreate(tap: u32, place: u32, options: u32, mask: u64, callback: TapCallback, info: *mut c_void) -> CFMachPortRef;
+        fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+        fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
+        fn CGEventGetFlags(event: CGEventRef) -> u64;
+    }
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        static kAXTrustedCheckOptionPrompt: CFStringRef;
+        fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
+    }
+
+    const HID_TAP: u32 = 0; // kCGHIDEventTap: before the system's own shortcuts
+    const SESSION_TAP: u32 = 1; // kCGSessionEventTap
+    const HEAD_INSERT: u32 = 0;
+    const TAP_DEFAULT: u32 = 0; // may change or drop events
+    const KEY_DOWN: u32 = 10;
+    const KEY_UP: u32 = 11;
+    const TAP_DISABLED_TIMEOUT: u32 = 0xFFFF_FFFE;
+    const TAP_DISABLED_INPUT: u32 = 0xFFFF_FFFF;
+    const KEYCODE_FIELD: u32 = 9; // kCGKeyboardEventKeycode
+
+    // ---------- keyboard ----------
+
+    /// May this app watch and block keys (System Settings → Privacy & Security → Accessibility)?
+    /// With `prompt`, macOS shows its own message and adds the app to that list, switched off.
+    pub fn keyboard_allowed(prompt: bool) -> bool {
+        unsafe {
+            let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
+            let opts = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::from(prompt).as_CFType())]);
+            AXIsProcessTrustedWithOptions(opts.as_concrete_TypeRef())
+        }
+    }
+
+    /// Opens System Settings at Privacy & Security → Accessibility.
+    pub fn open_accessibility_settings() {
+        let _ = Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .spawn();
+    }
+
+    static TAP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+    static LOOP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+    extern "C" fn tap_proc(_proxy: *mut c_void, kind: u32, event: CGEventRef, _info: *mut c_void) -> CGEventRef {
+        if kind == TAP_DISABLED_TIMEOUT || kind == TAP_DISABLED_INPUT {
+            // macOS switches a slow tap off; switch it straight back on.
+            let tap = TAP.load(Ordering::SeqCst);
+            if !tap.is_null() {
+                unsafe { CGEventTapEnable(tap as CFMachPortRef, true) };
+            }
+            return event;
+        }
+        if kind != KEY_DOWN && kind != KEY_UP {
+            return event;
+        }
+        let (code, flags) = unsafe { (CGEventGetIntegerValueField(event, KEYCODE_FIELD), CGEventGetFlags(event)) };
+        if mac_key_allowed(code, flags) {
+            return event;
+        }
+        if kind == KEY_DOWN {
+            if let Some(e) = mac_key_event(code, flags) {
+                emit(e);
+            }
+        }
+        std::ptr::null_mut() // swallow the key
+    }
+
+    /// Starts the keyboard block. False when macOS refused it (Accessibility not allowed).
+    fn tap_on() -> bool {
+        if !TAP.load(Ordering::SeqCst).is_null() {
+            return true;
+        }
+        let (tx, rx) = channel::<bool>();
+        std::thread::spawn(move || unsafe {
+            let mask = (1u64 << KEY_DOWN) | (1u64 << KEY_UP);
+            let mut tap = CGEventTapCreate(HID_TAP, HEAD_INSERT, TAP_DEFAULT, mask, tap_proc, std::ptr::null_mut());
+            if tap.is_null() {
+                tap = CGEventTapCreate(SESSION_TAP, HEAD_INSERT, TAP_DEFAULT, mask, tap_proc, std::ptr::null_mut());
+            }
+            if tap.is_null() {
+                let _ = tx.send(false);
+                return;
+            }
+            let src = CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0);
+            let rl: CFRunLoopRef = CFRunLoopGetCurrent();
+            CFRunLoopAddSource(rl, src, kCFRunLoopCommonModes);
+            CGEventTapEnable(tap, true);
+            TAP.store(tap as *mut c_void, Ordering::SeqCst);
+            LOOP.store(rl as *mut c_void, Ordering::SeqCst);
+            let _ = tx.send(true);
+            CFRunLoopRun(); // until tap_off stops it
+            CGEventTapEnable(tap, false);
+            CFMachPortInvalidate(tap);
+            CFRelease(src as CFTypeRef);
+            CFRelease(tap as CFTypeRef);
+        });
+        rx.recv_timeout(Duration::from_secs(5)).unwrap_or(false)
+    }
+
+    fn tap_off() {
+        TAP.store(std::ptr::null_mut(), Ordering::SeqCst);
+        let rl = LOOP.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !rl.is_null() {
+            unsafe { CFRunLoopStop(rl as CFRunLoopRef) };
+        }
+    }
+
+    pub fn keyboard_blocked() -> bool {
+        !TAP.load(Ordering::SeqCst).is_null()
+    }
+
+    // ---------- clipboard ----------
+
+    fn pasteboard<T>(f: impl FnOnce(*mut objc2::runtime::AnyObject) -> T) -> Option<T> {
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        objc2::rc::autoreleasepool(|_| unsafe {
+            let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+            if pb.is_null() { None } else { Some(f(pb)) }
+        })
+    }
+
+    pub fn clear_clipboard() {
+        let _ = pasteboard(|pb| unsafe {
+            let _: isize = objc2::msg_send![pb, clearContents];
+        });
+    }
+
+    fn clipboard_count() -> isize {
+        pasteboard(|pb| unsafe { objc2::msg_send![pb, changeCount] }).unwrap_or(0)
+    }
+
+    // ---------- programs ----------
+
+    #[derive(Clone, Debug)]
+    pub struct Found {
+        pub pid: u32,
+        pub name: String,
+        pub tier: Tier,
+    }
+
+    /// Every running program: process id, owner and full path.
+    fn processes() -> Vec<(u32, u32, String)> {
+        let out = match Command::new("/bin/ps").args(["-axww", "-o", "pid=,uid=,comm="]).output() {
+            Ok(o) => o,
+            Err(_) => return Vec::new(),
+        };
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim_start();
+                let (pid, rest) = l.split_once(char::is_whitespace)?;
+                let rest = rest.trim_start();
+                let (uid, path) = rest.split_once(char::is_whitespace)?;
+                Some((pid.parse().ok()?, uid.parse().ok()?, path.trim().to_string()))
+            })
+            .collect()
+    }
+
+    /// Block-listed programs this person is running.
+    pub fn running_programs() -> Vec<Found> {
+        let me = unsafe { libc::getuid() };
+        let mine = std::process::id();
+        processes()
+            .into_iter()
+            .filter(|(pid, uid, _)| *uid == me && *pid != mine)
+            .filter_map(|(pid, _, path)| {
+                let tier = classify_mac(&path)?;
+                let (exe, app) = mac_names(&path);
+                Some(Found { pid, name: app.unwrap_or(exe), tier })
+            })
+            .collect()
+    }
+
+    fn kill(pid: u32) -> bool {
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) == 0 }
+    }
+
+    /// Closes the programs. Returns the names of those macOS would not close.
+    pub fn close(found: &[Found]) -> Vec<String> {
+        let mut stuck = Vec::new();
+        for f in found {
+            if !kill(f.pid) && !stuck.contains(&f.name) {
+                stuck.push(f.name.clone());
+            }
+        }
+        if !stuck.is_empty() {
+            std::thread::sleep(Duration::from_millis(400));
+            let now = running_programs();
+            stuck.retain(|n| now.iter().any(|f| &f.name == n));
+        }
+        stuck
+    }
+
+    /// True while someone is connected to this Mac with Screen Sharing or Remote Management
+    /// (macOS starts screensharingd only for a connection).
+    pub fn remote_session() -> bool {
+        processes().iter().any(|(_, _, p)| mac_names(p).0 == "screensharingd")
+    }
+
+    /// The Mac's virtual-machine model, if this macOS runs in one.
+    pub fn virtual_machine() -> Option<String> {
+        let read = |k: &str| {
+            Command::new("/usr/sbin/sysctl")
+                .args(["-n", k])
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default()
+        };
+        let model = read("hw.model");
+        let lower = model.to_lowercase();
+        let signs = ["virtualmac", "vmware", "parallels", "virtualbox", "qemu"];
+        if read("kern.hv_vmm_present") == "1" || signs.iter().any(|s| lower.contains(s)) {
+            Some(if model.is_empty() { "virtual machine".into() } else { model })
+        } else {
+            None
+        }
+    }
+
+    // ---------- start / stop ----------
+
+    /// The exam page opened: block the keyboard (when macOS allows it) and empty the clipboard.
+    pub fn begin() {
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        if keyboard_allowed(false) {
+            tap_on();
+        }
+        clear_clipboard();
+    }
+
+    /// Starts the keyboard block after the person allowed it during the exam-start checks.
+    pub fn keyboard_on() -> bool {
+        tap_on()
+    }
+
+    /// The start checks passed: watch for capture programs, remote control and the clipboard.
+    pub fn watch() {
+        let gen = generation();
+        if WATCHING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        std::thread::spawn(move || {
+            let mut reported: HashSet<String> = HashSet::new();
+            let mut stuck_sent: HashSet<String> = HashSet::new();
+            let mut clip = clipboard_count();
+            let mut remote_sent = false;
+            let mut gen = gen;
+            loop {
+                if !super::active() {
+                    break;
+                }
+                let g = generation();
+                if g != gen {
+                    gen = g;
+                    reported.clear();
+                    stuck_sent.clear();
+                    remote_sent = false;
+                }
+                if remote_session() && !remote_sent {
+                    remote_sent = true;
+                    emit(Event::Remote);
+                }
+                let found = running_programs();
+                if !found.is_empty() {
+                    let stuck = close(&found);
+                    for name in &stuck {
+                        if stuck_sent.insert(name.clone()) {
+                            emit(Event::CannotClose(name.clone()));
+                        }
+                    }
+                    for f in found.iter().filter(|f| !stuck.contains(&f.name)) {
+                        if reported.insert(f.name.to_lowercase()) {
+                            emit(Event::Closed(f.name.clone()));
+                        }
+                    }
+                }
+                let c = clipboard_count();
+                if c != clip {
+                    clear_clipboard();
+                    clip = clipboard_count();
+                }
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            WATCHING.store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// The exam page closed: give the keyboard back and stop watching.
+    pub fn end() {
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        tap_off();
+    }
+}
+
 /// Set by the app: is an exam page open right now?
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -465,5 +891,47 @@ mod tests {
         assert_eq!(key_event(&mut m, 0x43, false), None);
         key_event(&mut m, 0xA2, false);
         assert_eq!(key_event(&mut m, 0x43, true), None);
+    }
+
+    #[test]
+    fn mac_programs_match_by_program_or_app_name() {
+        let t = |p: &str| classify_mac(p);
+        assert_eq!(t("/Applications/OBS.app/Contents/MacOS/OBS"), Some(Tier::Program));
+        assert_eq!(t("/Applications/zoom.us.app/Contents/Frameworks/cpthost.app/Contents/MacOS/CptHost"), Some(Tier::Program));
+        assert_eq!(t("/Applications/Camtasia 2024.app/Contents/MacOS/Camtasia 2024"), Some(Tier::Program));
+        assert_eq!(t("/Applications/Microsoft Teams.app/Contents/MacOS/MSTeams"), Some(Tier::Program));
+        assert_eq!(t("/System/Library/CoreServices/screencaptureui.app/Contents/MacOS/screencaptureui"), Some(Tier::Program));
+        assert_eq!(t("/System/Applications/QuickTime Player.app/Contents/MacOS/QuickTime Player"), Some(Tier::Program));
+        assert_eq!(t("/Applications/Safari.app/Contents/MacOS/Safari"), None);
+        assert_eq!(t("/usr/libexec/obsd"), None);
+        assert_eq!(t("/Applications/Alphavito Academy.app/Contents/MacOS/alphavito-academy"), None);
+        assert_eq!(mac_names("/Applications/zoom.us.app/Contents/MacOS/zoom.us"), ("zoom.us".to_string(), Some("zoom.us".to_string())));
+    }
+
+    #[test]
+    fn mac_only_plain_arrows_pass() {
+        for k in [MK_LEFT, MK_RIGHT, MK_UP, MK_DOWN] {
+            assert!(mac_key_allowed(k, 0));
+            assert!(mac_key_allowed(k, MF_SHIFT | 0x0080_0000 | 0x0020_0000)); // arrows carry Fn and keypad flags
+            assert!(!mac_key_allowed(k, MF_CONTROL)); // Control-arrow switches desktops
+            assert!(!mac_key_allowed(k, MF_COMMAND));
+            assert!(!mac_key_allowed(k, MF_OPTION));
+        }
+        // Tab, Q, C, V, Escape, Return, Space, 3
+        for k in [48, 12, 8, 9, 53, 36, 49, 20] {
+            assert!(!mac_key_allowed(k, 0), "{k}");
+        }
+    }
+
+    #[test]
+    fn mac_reports_the_capture_shortcuts() {
+        let cs = MF_COMMAND | MF_SHIFT;
+        assert_eq!(mac_key_event(20, cs), Some(Event::PrintScreen));
+        assert_eq!(mac_key_event(21, cs), Some(Event::Snip));
+        assert_eq!(mac_key_event(23, cs), Some(Event::Snip));
+        assert_eq!(mac_key_event(20, MF_SHIFT), None);
+        assert_eq!(mac_key_event(8, MF_COMMAND), Some(Event::Copy));
+        assert_eq!(mac_key_event(7, MF_COMMAND), Some(Event::Copy));
+        assert_eq!(mac_key_event(8, 0), None);
     }
 }

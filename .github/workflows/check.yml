@@ -1,0 +1,53 @@
+name: Check the app builds
+
+# Runs on every pull request: compiles the app and runs its tests on macOS and Windows.
+# Nothing is signed or published, and no secrets are used.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Icons and a placeholder certificate file
+        shell: bash
+        run: |
+          python -m pip install --quiet pillow
+          python scripts/make_icon.py app-icon.png
+          npm install --no-audit --no-fund
+          npx tauri icon app-icon.png -o src-tauri/icons
+          mkdir -p src-tauri/cert && touch src-tauri/cert/alphavito-codesign.cer
+
+      - name: Build and test
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build the Mac app bundle (unsigned, not published)
+        if: runner.os == 'macOS'
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+        run: npx tauri build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
