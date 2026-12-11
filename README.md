@@ -65,7 +65,32 @@ stored only as encrypted GitHub Actions secrets.
    Tick **Test build** to publish it as a pre-release: you can download and try the installer, but
    installed apps do not update to it. When it works, open that release on GitHub, choose **Edit**,
    untick **Set as a pre-release**, tick **Set as the latest release** and save: installed apps then
-   update to it the next time they open.
+   update to it the next time they open. Then run **Actions → Copy a release to the downloads
+   repository** with that tag (for example `v1.0.1`), so the downloads repository has it as the latest
+   release too.
+
+## Downloads repository (keeping this code private)
+
+Students download the app, and installed apps (from version 1.2.3) get updates, from the public
+repository `alphavito-academy-downloads`, which holds only installers and update files. Each release
+here is copied there at the end of **Build and publish the app** (`.github/workflows/mirror.yml`,
+`scripts/mirror-release.sh`). That lets this repository be made private without breaking downloads or
+updates.
+
+One time only, the copy needs a token:
+
+1. GitHub → your picture → **Settings → Developer settings → Personal access tokens → Fine-grained
+   tokens → Generate new token**.
+2. Name `Alphavito downloads`, expiry as long as you like (when it expires, releases stop being
+   copied until you make a new one). **Repository access → Only select repositories →
+   alphavito-academy-downloads**. **Permissions → Repository permissions → Contents → Read and
+   write**. Generate, and copy the token.
+3. In this repository: **Settings → Secrets and variables → Actions → New repository secret**, name
+   `DOWNLOADS_TOKEN`, paste the token, save.
+
+Apps older than 1.2.3 still look for updates here, so make this repository private only once
+students have moved to 1.2.3 or later. Anyone left on an older version can install again from the
+academy site.
 
 ## Source
 
