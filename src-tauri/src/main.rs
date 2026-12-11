@@ -501,21 +501,89 @@ async fn install_update(app: &AppHandle) -> Result<bool, String> {
         .map_err(|e| e.to_string())?;
     match updater.check().await {
         Ok(Some(update)) => {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.eval(&format!(
-                    "window.setStatus && setStatus('Installing update {}…')",
-                    update.version.replace('\'', "")
-                ));
+            let version = update.version.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '.'), "");
+            set_status(app, &format!("Installing update {version}…"));
+            // `download` checks the file's signature against the Alphavito update key.
+            let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+            #[cfg(windows)]
+            {
+                run_windows_installer(app, &version, &bytes)?;
+                Ok(true)
             }
-            update
-                .download_and_install(|_, _| {}, || {})
-                .await
-                .map_err(|e| e.to_string())?;
-            app.restart();
+            #[cfg(not(windows))]
+            {
+                update.install(bytes).map_err(|e| e.to_string())?;
+                app.restart();
+            }
         }
         Ok(None) => Ok(false),
         Err(e) => Err(e.to_string()),
     }
+}
+
+fn set_status(app: &AppHandle, text: &str) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval(&format!("window.setStatus && setStatus({})", serde_json::Value::from(text)));
+    }
+}
+
+/// Starts the signed update installer with Windows' permission prompt and then closes the app; the
+/// installer reopens it when it has finished.
+///
+/// The updater plugin starts the installer and closes the app at once. The installer needs
+/// administrator rights (it installs for every user of the computer), and because the app is gone
+/// by then, Windows shows its permission box without focus, often only as a flashing taskbar icon:
+/// people never see it, nothing is installed, and the next start does the same. Here the app asks
+/// for the permission itself, from its own window, and waits for the answer: the box appears in
+/// front, and if the person chooses No the app says so and stays open.
+#[cfg(windows)]
+fn run_windows_installer(app: &AppHandle, version: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    if bytes.len() < 2 || &bytes[..2] != b"MZ" {
+        return Err("The update file is not a Windows installer.".into());
+    }
+    let dir = std::env::temp_dir().join(format!("alphavito-academy-update-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("Alphavito Academy {version} setup.exe"));
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+
+    set_status(
+        app,
+        "Windows will ask for permission to install the update: choose Yes. The app reopens by itself when it is done. / سيطلب ويندوز الإذن لتثبيت التحديث: اختر Yes (نعم). سيُعاد فتح التطبيق تلقائيًا بعد الانتهاء.",
+    );
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_focus();
+    }
+
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    let verb = wide(std::ffi::OsStr::new("runas"));
+    let file = wide(path.as_os_str());
+    // /P passive (progress bar only), /UPDATE update mode, /R reopen the app when done.
+    let params = wide(std::ffi::OsStr::new("/P /UPDATE /R"));
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOASYNC;
+    info.hwnd = hwnd_of(app) as _;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = params.as_ptr();
+    info.nShow = SW_SHOWNORMAL as i32;
+    // Returns once the person has answered the permission box and the installer has started.
+    let ok = unsafe { ShellExecuteExW(&mut info) };
+    if ok == 0 {
+        let err = unsafe { GetLastError() };
+        let _ = std::fs::remove_dir_all(&dir);
+        if err == ERROR_CANCELLED {
+            return Err("USER:The update was not installed because No was chosen in Windows' permission box. Press Try again and choose Yes. / لم يُثبَّت التحديث لأنه تم اختيار No في نافذة الإذن. اضغط Try again واختر Yes.".into());
+        }
+        return Err(format!("USER:The update installer could not start (Windows error {err}). Press Try again, or install the app again from the academy website."));
+    }
+    // The installer closes any running copy itself, but leave first so it can replace the files.
+    std::process::exit(0);
 }
 
 // ---------- commands for the local start-up page ----------
