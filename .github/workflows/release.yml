@@ -6,7 +6,8 @@ name: Build and publish the app
 # It then builds the Mac app (Apple Silicon and Intel) into the same release, signed with the same
 # Alphavito certificate (or with Apple's Developer ID once those secrets exist). Only when every build has succeeded is the release published, so
 # latest.json never points Windows or Mac apps at a release that lacks their file. Installed apps
-# pick the new version up the next time they open.
+# pick the new version up the next time they open. Finally the release is copied to the public
+# downloads repository (alphavito-academy-downloads), where students and installed apps get it.
 on:
   workflow_dispatch:
     inputs:
@@ -226,3 +227,13 @@ jobs:
           else
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           fi
+
+  mirror:
+    # Copies the published release to the public downloads repository, where students and
+    # installed apps get it (the code in this repository can then stay private).
+    needs: publish
+    uses: ./.github/workflows/mirror.yml
+    with:
+      tag: v${{ github.event.inputs.version }}
+    secrets:
+      DOWNLOADS_TOKEN: ${{ secrets.DOWNLOADS_TOKEN }}

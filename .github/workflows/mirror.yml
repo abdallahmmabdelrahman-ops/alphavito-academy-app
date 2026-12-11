@@ -1,0 +1,48 @@
+name: Copy a release to the downloads repository
+
+# Students download the app, and installed apps get updates, from the public repository
+# alphavito-academy-downloads, which holds only installers. This copies a published release there.
+# It runs at the end of "Build and publish the app", and can be run by hand from the Actions tab
+# with a tag such as v1.2.3 (for example to copy an older release again).
+#
+# It needs the secret DOWNLOADS_TOKEN: a fine-grained GitHub token limited to the repository
+# alphavito-academy-downloads with "Contents: Read and write" (see the README).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to copy (for example v1.2.3)"
+        required: true
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      DOWNLOADS_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      SRC: ${{ github.repository }}
+      DST: ${{ github.repository_owner }}/alphavito-academy-downloads
+      TAG: ${{ inputs.tag }}
+      SRC_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      DST_TOKEN: ${{ secrets.DOWNLOADS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the token
+        run: |
+          if [ -z "$DST_TOKEN" ]; then
+            echo "::error::Secret DOWNLOADS_TOKEN is missing, so students would not get this version. Add it (see the README), then run 'Copy a release to the downloads repository' with tag $TAG."
+            exit 1
+          fi
+
+      - name: Copy the release
+        run: bash scripts/mirror-release.sh

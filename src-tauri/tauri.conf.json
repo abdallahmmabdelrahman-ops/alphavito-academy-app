@@ -41,7 +41,7 @@
     "updater": {
       "pubkey": "REPLACE_WITH_UPDATER_PUBLIC_KEY",
       "endpoints": [
-        "https://github.com/abdallahmmabdelrahman-ops/alphavito-academy-app/releases/latest/download/latest.json"
+        "https://github.com/abdallahmmabdelrahman-ops/alphavito-academy-downloads/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"
