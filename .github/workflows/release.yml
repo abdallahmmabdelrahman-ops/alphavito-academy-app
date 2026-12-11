@@ -3,8 +3,8 @@ name: Build and publish the app
 # Run it from the Actions tab ("Run workflow") with a version number such as 1.0.1.
 # It builds the Windows installer, signs it with the Alphavito code-signing certificate, signs the
 # update with the Alphavito update key, and puts it in a draft GitHub release with latest.json.
-# Test builds, and every release once the repository variable MAC_BUILD is "true", then build the
-# Mac app (Apple Silicon and Intel) into the same release. Only when every build has succeeded is the release published, so
+# It then builds the Mac app (Apple Silicon and Intel) into the same release, signed with the same
+# Alphavito certificate (or with Apple's Developer ID once those secrets exist). Only when every build has succeeded is the release published, so
 # latest.json never points Windows or Mac apps at a release that lacks their file. Installed apps
 # pick the new version up the next time they open.
 on:
@@ -110,11 +110,8 @@ jobs:
         run: Remove-Item -Force -ErrorAction SilentlyContinue $env:CERT_PATH
 
   macos:
-    # Always in a Test build; in a normal release only once the repository variable MAC_BUILD = true
-    # (Settings → Secrets and variables → Actions → Variables). Runs after Windows so the two never
-    # write latest.json at the same time.
+    # Runs after Windows so the two never write latest.json at the same time.
     needs: windows
-    if: vars.MAC_BUILD == 'true' || github.event.inputs.test_build == 'true'
     runs-on: macos-latest
     strategy:
       max-parallel: 1
@@ -125,16 +122,6 @@ jobs:
       TEST_BUILD: ${{ github.event.inputs.test_build }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Check the Apple keys
-        env:
-          HAS_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
-          HAS_NOTARY: ${{ secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
-        run: |
-          if [ "$TEST_BUILD" != "true" ]; then
-            [ "$HAS_CERT" = "true" ] || { echo "::error::Secret APPLE_CERTIFICATE is missing. Without the Developer ID certificate only Test builds can include the Mac app."; exit 1; }
-            [ "$HAS_NOTARY" = "true" ] || { echo "::error::Secrets APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID are needed to notarize the Mac app."; exit 1; }
-          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -185,6 +172,8 @@ jobs:
           AID: ${{ secrets.APPLE_ID }}
           APASS: ${{ secrets.APPLE_PASSWORD }}
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+          PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           if [ -n "$CERT" ]; then
             {
@@ -197,13 +186,16 @@ jobs:
                 echo "APPLE_TEAM_ID=$TEAM"
               fi
             } >> "$GITHUB_ENV"
+          elif [ -n "$PFX_B64" ]; then
+            # No Apple Developer ID: sign with the Alphavito certificate. macOS still warns on the first
+            # open (see the README), but updates keep the same identity, so the Accessibility
+            # permission stays.
+            bash scripts/mac-sign-setup.sh
           else
-            # Test build without the Apple certificate: ad-hoc signature only. macOS will warn that
-            # the app is from an unidentified developer (see the README).
             echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
           fi
 
-      - name: Build, sign, notarize and upload to the draft release
+      - name: Build, sign (and notarize with an Apple account) and upload to the draft release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

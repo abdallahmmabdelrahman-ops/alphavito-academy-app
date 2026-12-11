@@ -73,19 +73,24 @@ stored only as encrypted GitHub Actions secrets.
 (settings), `.github/workflows/release.yml` (build, signing and publishing). Built with
 [Tauri](https://tauri.app).
 
-## Turning on the Mac app (owner, one time)
+## How the Mac app is signed
 
-**Test build** releases always include the Mac app. Normal releases include it only when the
-repository **variable** `MAC_BUILD` is `true`; once it is on, every release includes the Mac app, so
-installed Macs always find their update.
+Every release includes the Mac app (Apple silicon and Intel). Without an Apple Developer account it is
+signed with the same Alphavito code-signing certificate as the Windows app (`scripts/mac-sign-setup.sh`),
+so no extra secrets are needed:
 
-To publish it for everyone, macOS requires the app to be signed with an Apple **Developer ID**
-certificate and notarized by Apple; otherwise macOS refuses to open it with a warning that only
-**System Settings → Privacy & Security → Open Anyway** gets past, the Accessibility switch must be
-turned on again after every update, and the keychain may ask for the Mac password after updates.
+- The first time it is opened, macOS says it cannot verify the app. The person opens **System Settings
+  → Privacy & Security**, presses **Open Anyway**, and then **Open**. This happens once per Mac.
+- Updates keep the same signature, so the **Accessibility** permission stays switched on after an update.
+- The keychain may still ask for the Mac password after an update, the first time the app uses its
+  security key.
 
-1. Join the Apple Developer Program (US$99 a year) as an individual or as Alphavito (an organization
-   needs a D-U-N-S number).
+### Later: Apple Developer ID (optional, US$99 a year)
+
+With an Apple Developer account, macOS opens the app with no warning and no password questions.
+
+1. Join the Apple Developer Program as an individual or as Alphavito (an organization needs a D-U-N-S
+   number).
 2. In the Apple Developer account, create a **Developer ID Application** certificate, install it on a
    Mac and export it from Keychain Access as a `.p12` file with a password.
 3. At appleid.apple.com create an **app-specific password** for your Apple ID.
@@ -94,10 +99,6 @@ turned on again after every update, and the keychain may ask for the Mac passwor
    - `APPLE_CERTIFICATE_PASSWORD`: the `.p12` password
    - `APPLE_SIGNING_IDENTITY`: the certificate's name, like `Developer ID Application: Alphavito (TEAMID)`
    - `APPLE_ID`, `APPLE_PASSWORD` (the app-specific password) and `APPLE_TEAM_ID`
-5. Add the variable `MAC_BUILD` = `true`.
 
-Before these steps you can already try the Mac app: **Test build** releases include an ad-hoc signed
-Mac app (not notarized). A normal release with `MAC_BUILD` on refuses to build it without the Apple
-secrets. Leave `MAC_BUILD` off until then, because installed Macs need every normal release to
-include their update.
-
+The next release is then signed and notarized by Apple. Because the signature changes once, Mac users
+switch Accessibility on one more time after that update.
