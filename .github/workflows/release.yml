@@ -1,8 +1,11 @@
-name: Build and publish the Windows app
+name: Build and publish the app
 
 # Run it from the Actions tab ("Run workflow") with a version number such as 1.0.1.
-# It builds the installer, signs it with the Alphavito code-signing certificate, signs the update
-# with the Alphavito update key, and publishes a GitHub release with latest.json. Installed apps
+# It builds the Windows installer, signs it with the Alphavito code-signing certificate, signs the
+# update with the Alphavito update key, and puts it in a draft GitHub release with latest.json.
+# It then builds the Mac app (Apple Silicon and Intel) into the same release, signed with the same
+# Alphavito certificate (or with Apple's Developer ID once those secrets exist). Only when every build has succeeded is the release published, so
+# latest.json never points Windows or Mac apps at a release that lacks their file. Installed apps
 # pick the new version up the next time they open.
 on:
   workflow_dispatch:
@@ -21,6 +24,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    outputs:
+      release_id: ${{ steps.build.outputs.releaseId }}
     env:
       VERSION: ${{ github.event.inputs.version }}
     steps:
@@ -83,7 +88,8 @@ jobs:
           $conf = @{ bundle = @{ windows = @{ signCommand = @{ cmd = "powershell"; args = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $sign, "%1") } } } }
           $conf | ConvertTo-Json -Depth 10 | Set-Content src-tauri/tauri.windows.conf.json
 
-      - name: Build, sign and publish
+      - name: Build, sign and upload to a draft release
+        id: build
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -94,7 +100,7 @@ jobs:
           tagName: v${{ env.VERSION }}
           releaseName: Alphavito Academy ${{ env.VERSION }}
           releaseBody: Download the setup file below and run it. Installed apps update themselves automatically.
-          releaseDraft: false
+          releaseDraft: true
           prerelease: ${{ github.event.inputs.test_build == 'true' }}
           includeUpdaterJson: true
 
@@ -102,3 +108,121 @@ jobs:
         if: always()
         shell: pwsh
         run: Remove-Item -Force -ErrorAction SilentlyContinue $env:CERT_PATH
+
+  macos:
+    # Runs after Windows so the two never write latest.json at the same time.
+    needs: windows
+    runs-on: macos-latest
+    strategy:
+      max-parallel: 1
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    env:
+      VERSION: ${{ github.event.inputs.version }}
+      TEST_BUILD: ${{ github.event.inputs.test_build }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.target }}
+
+      - name: Set the version and the update key
+        env:
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          v = os.environ["VERSION"]
+          p = "src-tauri/Cargo.toml"
+          s = open(p).read()
+          open(p, "w").write(re.sub(r'(?m)^version = ".*"$', f'version = "{v}"', s, count=1))
+          p = "src-tauri/tauri.conf.json"
+          c = json.load(open(p))
+          c["version"] = v
+          c["plugins"]["updater"]["pubkey"] = os.environ["PUBKEY"].strip()
+          json.dump(c, open(p, "w"), indent=2)
+          PY
+
+      - name: Icons
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 scripts/make_icon.py app-icon.png
+          npm install --no-audit --no-fund
+          npx tauri icon app-icon.png -o src-tauri/icons
+
+      - name: Apple signing
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASS: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          AID: ${{ secrets.APPLE_ID }}
+          APASS: ${{ secrets.APPLE_PASSWORD }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+          PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if [ -n "$CERT" ]; then
+            {
+              echo "APPLE_CERTIFICATE=$CERT"
+              echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PASS"
+              echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+              if [ -n "$AID" ]; then
+                echo "APPLE_ID=$AID"
+                echo "APPLE_PASSWORD=$APASS"
+                echo "APPLE_TEAM_ID=$TEAM"
+              fi
+            } >> "$GITHUB_ENV"
+          elif [ -n "$PFX_B64" ]; then
+            # No Apple Developer ID: sign with the Alphavito certificate. macOS still warns on the first
+            # open (see the README), but updates keep the same identity, so the Accessibility
+            # permission stays.
+            bash scripts/mac-sign-setup.sh
+          else
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build, sign (and notarize with an Apple account) and upload to the draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.windows.outputs.release_id }}
+          tagName: v${{ env.VERSION }}
+          releaseDraft: true
+          prerelease: ${{ github.event.inputs.test_build == 'true' }}
+          includeUpdaterJson: true
+          args: --target ${{ matrix.target }}
+
+  publish:
+    # Publishes the draft once Windows (and, when turned on, the Mac) built successfully.
+    needs: [windows, macos]
+    if: always() && needs.windows.result == 'success' && (needs.macos.result == 'success' || needs.macos.result == 'skipped')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: v${{ github.event.inputs.version }}
+      TEST_BUILD: ${{ github.event.inputs.test_build }}
+    steps:
+      - name: Publish the release
+        run: |
+          if [ "$TEST_BUILD" = "true" ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          else
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          fi

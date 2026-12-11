@@ -1,0 +1,79 @@
+name: Check the app builds
+
+# Runs on every pull request: compiles the app and runs its tests on macOS and Windows.
+# Nothing is signed or published, and no secrets are used.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Icons and a placeholder certificate file
+        shell: bash
+        run: |
+          python -m pip install --quiet pillow
+          python scripts/make_icon.py app-icon.png
+          npm install --no-audit --no-fund
+          npx tauri icon app-icon.png -o src-tauri/icons
+          mkdir -p src-tauri/cert && touch src-tauri/cert/alphavito-codesign.cer
+
+      - name: Build and test
+        working-directory: src-tauri
+        run: cargo test
+
+      # Signs with a throwaway self-signed certificate made here, the same way releases sign with the
+      # Alphavito certificate, and checks the signature names that certificate (so permissions survive updates).
+      - name: Throwaway code-signing certificate
+        if: runner.os == 'macOS'
+        run: |
+          OSSL="$(brew --prefix openssl@3)/bin/openssl"
+          d="$RUNNER_TEMP/testcert"; mkdir -p "$d"
+          "$OSSL" req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Alphavito Check Signing" \
+            -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" \
+            -keyout "$d/k.pem" -out "$d/c.pem"
+          "$OSSL" pkcs12 -export -inkey "$d/k.pem" -in "$d/c.pem" -passout pass:check -out "$d/c.pfx"
+          echo "TEST_PFX=$(base64 -i "$d/c.pfx" | tr -d '\n')" >> "$GITHUB_ENV"
+
+      - name: Sign like a release
+        if: runner.os == 'macOS'
+        env:
+          PFX_PASS: check
+        run: PFX_B64="$TEST_PFX" bash scripts/mac-sign-setup.sh
+
+      - name: Build the Mac app bundle (not published)
+        if: runner.os == 'macOS'
+        run: npx tauri build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Check the Mac app's signature
+        if: runner.os == 'macOS'
+        run: |
+          app="$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dvv "$app" 2>&1 | grep -E "Authority|Identifier|flags|TeamIdentifier"
+          req="$(codesign -d -r- "$app" 2>&1)"; echo "$req"
+          echo "$req" | grep -Eq 'certificate (leaf|root)' || { echo "::error::The app is not tied to the signing certificate"; exit 1; }

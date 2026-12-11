@@ -20,6 +20,9 @@
 //    closes them again if they are started during the exam, lets only the arrow keys and the mouse
 //    work, keeps the clipboard empty, and refuses to run the exam in a virtual machine or over remote
 //    desktop. Blocked attempts are reported to the academy.
+// 7. The same app runs on macOS (see the macOS parts of lockdown.rs): there the hardware identity is
+//    the Mac's serial number and hardware UUID, the security key lives in the login keychain, and
+//    blocking the keyboard needs the person's permission under Accessibility.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,6 +52,14 @@ static IN_EXAM: AtomicBool = AtomicBool::new(false);
 /// True while the app's own exam-start message is on screen (it takes focus from the exam window).
 static DIALOG: AtomicBool = AtomicBool::new(false);
 
+#[cfg(target_os = "macos")]
+fn user_agent() -> String {
+    format!(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15 AlphavitoAcademy/{VERSION}"
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
 fn user_agent() -> String {
     format!(
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0 AlphavitoAcademy/{VERSION}"
@@ -111,7 +122,29 @@ fn hardware_hash() -> Result<String, String> {
     )))
 }
 
-#[cfg(not(windows))]
+/// The Mac's serial number + its hardware UUID (IOPlatformUUID), hashed.
+#[cfg(target_os = "macos")]
+fn hardware_hash() -> Result<String, String> {
+    let out = std::process::Command::new("/usr/sbin/ioreg")
+        .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+        .output()
+        .map_err(|_| "This Mac's hardware identity could not be read.".to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let value = |key: &str| {
+        text.lines()
+            .find(|l| l.contains(&format!("\"{key}\"")))
+            .and_then(|l| l.split('=').nth(1))
+            .map(|v| v.trim().trim_matches('"').trim().to_string())
+            .unwrap_or_default()
+    };
+    let (serial, uuid) = (value("IOPlatformSerialNumber"), value("IOPlatformUUID"));
+    if serial.is_empty() && uuid.is_empty() {
+        return Err("This Mac's hardware identity could not be read.".into());
+    }
+    Ok(sha256_hex(&format!("alphavito-academy-mac|{}|{}", serial.to_uppercase(), uuid.to_uppercase())))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn hardware_hash() -> Result<String, String> {
     // Development builds on other systems only.
     Ok(sha256_hex("alphavito-academy|development"))
@@ -250,8 +283,200 @@ mod devkey {
     }
 }
 
+/// The Mac's security key: an ECDSA P-256 key made by macOS in the login keychain, marked as not
+/// exportable, so the private half never leaves the keychain. Only this app may use it without
+/// asking. (Apple's Secure Enclave chip needs an Apple provisioning profile; see the README.)
+#[cfg(target_os = "macos")]
+mod devkey {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::data::CFData;
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+    use core_foundation_sys::base::{CFRelease, CFTypeRef, OSStatus};
+    use core_foundation_sys::data::CFDataRef;
+    use core_foundation_sys::dictionary::CFDictionaryRef;
+    use core_foundation_sys::error::CFErrorRef;
+    use core_foundation_sys::string::CFStringRef;
+    use std::ffi::c_void;
+
+    type SecKeyRef = *mut c_void;
+
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        static kSecClass: CFStringRef;
+        static kSecClassKey: CFStringRef;
+        static kSecAttrKeyClass: CFStringRef;
+        static kSecAttrKeyClassPrivate: CFStringRef;
+        static kSecAttrKeyType: CFStringRef;
+        static kSecAttrKeyTypeECSECPrimeRandom: CFStringRef;
+        static kSecAttrKeySizeInBits: CFStringRef;
+        static kSecAttrLabel: CFStringRef;
+        static kSecAttrIsPermanent: CFStringRef;
+        static kSecAttrIsExtractable: CFStringRef;
+        static kSecPrivateKeyAttrs: CFStringRef;
+        static kSecReturnRef: CFStringRef;
+        static kSecMatchLimit: CFStringRef;
+        static kSecMatchLimitOne: CFStringRef;
+        static kSecKeyAlgorithmECDSASignatureMessageX962SHA256: CFStringRef;
+        fn SecItemCopyMatching(query: CFDictionaryRef, result: *mut CFTypeRef) -> OSStatus;
+        fn SecKeyCreateRandomKey(parameters: CFDictionaryRef, error: *mut CFErrorRef) -> SecKeyRef;
+        fn SecKeyCopyPublicKey(key: SecKeyRef) -> SecKeyRef;
+        fn SecKeyCopyExternalRepresentation(key: SecKeyRef, error: *mut CFErrorRef) -> CFDataRef;
+        fn SecKeyCreateSignature(key: SecKeyRef, algorithm: CFStringRef, data: CFDataRef, error: *mut CFErrorRef) -> CFDataRef;
+    }
+
+    const KEY_LABEL: &str = "Alphavito Academy device key v1";
+    const NOT_FOUND: OSStatus = -25300; // errSecItemNotFound
+
+    fn s(k: CFStringRef) -> CFType {
+        unsafe { CFString::wrap_under_get_rule(k) }.as_CFType()
+    }
+
+    fn release_error(e: CFErrorRef) {
+        if !e.is_null() {
+            unsafe { CFRelease(e as CFTypeRef) };
+        }
+    }
+
+    pub struct Key(SecKeyRef);
+    impl Drop for Key {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.0 as CFTypeRef) };
+        }
+    }
+
+    fn open() -> Result<Option<Key>, String> {
+        let query = unsafe {
+            CFDictionary::from_CFType_pairs(&[
+                (s(kSecClass), s(kSecClassKey)),
+                (s(kSecAttrKeyClass), s(kSecAttrKeyClassPrivate)),
+                (s(kSecAttrKeyType), s(kSecAttrKeyTypeECSECPrimeRandom)),
+                (s(kSecAttrLabel), CFString::new(KEY_LABEL).as_CFType()),
+                (s(kSecReturnRef), CFBoolean::true_value().as_CFType()),
+                (s(kSecMatchLimit), s(kSecMatchLimitOne)),
+            ])
+        };
+        let mut out: CFTypeRef = std::ptr::null();
+        let r = unsafe { SecItemCopyMatching(query.as_concrete_TypeRef(), &mut out) };
+        match r {
+            0 if !out.is_null() => Ok(Some(Key(out as SecKeyRef))),
+            NOT_FOUND => Ok(None),
+            0 => Ok(None),
+            e => Err(format!("The Mac keychain did not answer ({e}). Unlock the Mac and try again.")),
+        }
+    }
+
+    fn create() -> Result<Key, String> {
+        let private = unsafe {
+            CFDictionary::from_CFType_pairs(&[
+                (s(kSecAttrIsPermanent), CFBoolean::true_value().as_CFType()),
+                (s(kSecAttrIsExtractable), CFBoolean::false_value().as_CFType()),
+                (s(kSecAttrLabel), CFString::new(KEY_LABEL).as_CFType()),
+            ])
+        };
+        let params = unsafe {
+            CFDictionary::from_CFType_pairs(&[
+                (s(kSecAttrKeyType), s(kSecAttrKeyTypeECSECPrimeRandom)),
+                (s(kSecAttrKeySizeInBits), CFNumber::from(256i32).as_CFType()),
+                (s(kSecPrivateKeyAttrs), private.as_CFType()),
+            ])
+        };
+        let mut err: CFErrorRef = std::ptr::null_mut();
+        let k = unsafe { SecKeyCreateRandomKey(params.as_concrete_TypeRef(), &mut err) };
+        release_error(err);
+        if k.is_null() {
+            return Err("Could not create this Mac's security key in the keychain.".into());
+        }
+        Ok(Key(k))
+    }
+
+    /// Opens this Mac's key, creating it on first use.
+    pub fn load() -> Result<Key, String> {
+        if let Some(k) = open()? {
+            return Ok(k);
+        }
+        create()
+    }
+
+    /// Turns a DER ECDSA signature (SEQUENCE { INTEGER r, INTEGER s }) into r || s (64 bytes).
+    pub(crate) fn der_to_raw(der: &[u8]) -> Option<Vec<u8>> {
+        fn int(b: &[u8]) -> Option<(&[u8], &[u8])> {
+            if b.len() < 2 || b[0] != 0x02 {
+                return None;
+            }
+            let n = b[1] as usize;
+            if n > 33 || b.len() < 2 + n {
+                return None;
+            }
+            Some((&b[2..2 + n], &b[2 + n..]))
+        }
+        if der.len() < 2 || der[0] != 0x30 || der[1] as usize != der.len() - 2 {
+            return None;
+        }
+        let (r, rest) = int(&der[2..])?;
+        let (s, rest) = int(rest)?;
+        if !rest.is_empty() {
+            return None;
+        }
+        let mut out = vec![0u8; 64];
+        for (v, at) in [(r, 0usize), (s, 32usize)] {
+            let v = if v.len() == 33 && v[0] == 0 { &v[1..] } else { v };
+            if v.len() > 32 {
+                return None;
+            }
+            out[at + 32 - v.len()..at + 32].copy_from_slice(v);
+        }
+        Some(out)
+    }
+
+    impl Key {
+        pub fn store(&self) -> &'static str {
+            "file"
+        }
+
+        /// The public key as an uncompressed P-256 point: 04 || X || Y (65 bytes).
+        pub fn public(&self) -> Result<Vec<u8>, String> {
+            unsafe {
+                let p = SecKeyCopyPublicKey(self.0);
+                if p.is_null() {
+                    return Err("Could not read the public key.".into());
+                }
+                let mut err: CFErrorRef = std::ptr::null_mut();
+                let d = SecKeyCopyExternalRepresentation(p, &mut err);
+                release_error(err);
+                CFRelease(p as CFTypeRef);
+                if d.is_null() {
+                    return Err("Could not read the public key.".into());
+                }
+                let v = CFData::wrap_under_create_rule(d).bytes().to_vec();
+                if v.len() != 65 || v[0] != 4 {
+                    return Err("Could not read the public key.".into());
+                }
+                Ok(v)
+            }
+        }
+
+        /// ECDSA P-256 / SHA-256 signature, r || s (64 bytes).
+        pub fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, String> {
+            let data = CFData::from_buffer(msg);
+            let mut err: CFErrorRef = std::ptr::null_mut();
+            let sig = unsafe {
+                SecKeyCreateSignature(self.0, kSecKeyAlgorithmECDSASignatureMessageX962SHA256, data.as_concrete_TypeRef(), &mut err)
+            };
+            release_error(err);
+            if sig.is_null() {
+                return Err("Could not sign with this Mac's security key. If the Mac asked for your password, choose Always Allow.".into());
+            }
+            let der = unsafe { CFData::wrap_under_create_rule(sig) }.bytes().to_vec();
+            der_to_raw(&der).ok_or_else(|| "Could not sign with this Mac's security key.".to_string())
+        }
+    }
+}
+
 /// Signs the academy's one-time challenge with this computer's key.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn device_proof_blocking(chal: String, hw: String) -> Result<serde_json::Value, String> {
     let key = devkey::load()?;
     let public = key.public()?;
@@ -259,9 +484,9 @@ fn device_proof_blocking(chal: String, hw: String) -> Result<serde_json::Value, 
     Ok(serde_json::json!({ "pub": hex::encode(public), "sig": hex::encode(sig), "store": key.store() }))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn device_proof_blocking(_chal: String, _hw: String) -> Result<serde_json::Value, String> {
-    Err("The security key is only available on Windows.".into())
+    Err("The security key is only available on Windows and macOS.".into())
 }
 
 // ---------- updates ----------
@@ -336,8 +561,65 @@ fn set_capture_block(w: &WebviewWindow, on: bool) {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS: mark the window as not shareable (NSWindow.sharingType = none). macOS screenshots and
+/// older capture methods then leave it out; recorders that use Apple's newer ScreenCaptureKit on
+/// macOS 15.4 and later may still record it, which is why capture programs are also closed.
+#[cfg(target_os = "macos")]
+fn set_capture_block(w: &WebviewWindow, on: bool) {
+    let w2 = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        if let Ok(ns) = w2.ns_window() {
+            let ns = ns as *mut objc2::runtime::AnyObject;
+            if !ns.is_null() {
+                // NSWindowSharingNone = 0, NSWindowSharingReadOnly = 1 (the default)
+                let t: usize = if on { 0 } else { 1 };
+                unsafe {
+                    let _: () = objc2::msg_send![ns, setSharingType: t];
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn set_capture_block(_w: &WebviewWindow, _on: bool) {}
+
+/// macOS kiosk mode: the Dock and the menu bar are hidden, and macOS itself turns off Command-Tab,
+/// Force Quit, log out / restart and Hide. The window covers the whole screen. (macOS full-screen
+/// mode is not used: it puts the window in its own Space, which cannot be combined with these.)
+#[cfg(target_os = "macos")]
+fn set_kiosk(w: &WebviewWindow, on: bool) {
+    const HIDE_DOCK: usize = 1 << 1;
+    const HIDE_MENU_BAR: usize = 1 << 3;
+    const DISABLE_APPLE_MENU: usize = 1 << 4;
+    const DISABLE_PROCESS_SWITCHING: usize = 1 << 5;
+    const DISABLE_FORCE_QUIT: usize = 1 << 6;
+    const DISABLE_SESSION_TERMINATION: usize = 1 << 7;
+    const DISABLE_HIDE_APPLICATION: usize = 1 << 8;
+    let opts: usize = if on {
+        HIDE_DOCK | HIDE_MENU_BAR | DISABLE_APPLE_MENU | DISABLE_PROCESS_SWITCHING | DISABLE_FORCE_QUIT
+            | DISABLE_SESSION_TERMINATION | DISABLE_HIDE_APPLICATION
+    } else {
+        0
+    };
+    let _ = w.run_on_main_thread(move || unsafe {
+        use objc2::runtime::AnyObject;
+        let app: *mut AnyObject = objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
+        if !app.is_null() {
+            let _: () = objc2::msg_send![app, setPresentationOptions: opts];
+        }
+    });
+    if on {
+        let _ = w.unmaximize();
+        let _ = w.set_decorations(false);
+        if let Ok(Some(m)) = w.current_monitor() {
+            let _ = w.set_position(*m.position());
+            let _ = w.set_size(*m.size());
+        }
+    } else {
+        let _ = w.set_decorations(true);
+    }
+}
 
 fn set_exam_mode(w: &WebviewWindow, on: bool) {
     if IN_EXAM.swap(on, Ordering::SeqCst) == on {
@@ -345,9 +627,12 @@ fn set_exam_mode(w: &WebviewWindow, on: bool) {
     }
     set_capture_block(w, on);
     let _ = w.set_always_on_top(on);
+    #[cfg(target_os = "macos")]
+    set_kiosk(w, on);
+    #[cfg(not(target_os = "macos"))]
     let _ = w.set_fullscreen(on);
     lockdown::set_active(on);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         if on {
             lockdown::begin();
@@ -362,13 +647,51 @@ fn set_exam_mode(w: &WebviewWindow, on: bool) {
     }
 }
 
-// ---------- exam start checks (Windows) ----------
+// ---------- exam start checks (Windows and macOS) ----------
 
 const TITLE: &str = "Alphavito Academy";
+#[cfg(target_os = "macos")]
+const OS: (&str, &str) = ("macOS", "نظام macOS");
+#[cfg(not(target_os = "macos"))]
+const OS: (&str, &str) = ("Windows", "ويندوز");
 
 #[cfg(windows)]
 fn hwnd_of(app: &AppHandle) -> isize {
     app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0)
+}
+
+/// OK / Cancel question in front of the exam window. True for OK.
+#[cfg(windows)]
+fn ask(app: &AppHandle, text: &str) -> bool {
+    lockdown::ask(hwnd_of(app), TITLE, text)
+}
+
+#[cfg(windows)]
+fn tell(app: &AppHandle, text: &str) {
+    lockdown::tell(hwnd_of(app), TITLE, text)
+}
+
+#[cfg(target_os = "macos")]
+fn ask(app: &AppHandle, text: &str) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    app.dialog()
+        .message(text)
+        .title(TITLE)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancel)
+        .blocking_show()
+}
+
+#[cfg(target_os = "macos")]
+fn tell(app: &AppHandle, text: &str) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let _ = app
+        .dialog()
+        .message(text)
+        .title(TITLE)
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::Ok)
+        .blocking_show();
 }
 
 /// Takes the person out of the exam page (the academy keeps their saved answers).
@@ -381,7 +704,7 @@ fn leave_exam(app: &AppHandle) {
 }
 
 /// Shows an app message without it counting as leaving the exam window.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn dialog<T>(f: impl FnOnce() -> T) -> T {
     DIALOG.store(true, Ordering::SeqCst);
     let r = f();
@@ -407,14 +730,23 @@ fn virtual_machine() -> Option<String> {
     if SIGNS.iter().any(|s| both.contains(s)) { Some(format!("{maker} {model}").trim().to_string()) } else { None }
 }
 
+#[cfg(target_os = "macos")]
+fn virtual_machine() -> Option<String> {
+    lockdown::virtual_machine()
+}
+
 #[cfg(windows)]
+const REMOTE_MSG: &str = "The exam cannot be taken over Remote Desktop. Sit the exam at the computer itself.\n\nلا يمكن أداء الاختبار عبر سطح المكتب البعيد. أدِّ الاختبار على الجهاز نفسه.";
+#[cfg(target_os = "macos")]
+const REMOTE_MSG: &str = "The exam cannot be taken while someone is connected to this Mac with Screen Sharing or Remote Management. End that connection, then open the exam again.\n\nلا يمكن أداء الاختبار أثناء اتصال أي شخص بهذا الجهاز عبر مشاركة الشاشة أو الإدارة عن بُعد. أنهِ الاتصال ثم افتح الاختبار مرة أخرى.";
+
+#[cfg(any(windows, target_os = "macos"))]
 fn exam_start_checks(app: AppHandle, gen: u64) {
     let same = || lockdown::active() && lockdown::generation() == gen;
-    let hwnd = hwnd_of(&app);
 
     if lockdown::remote_session() {
         report(&app, "capture");
-        dialog(|| lockdown::tell(hwnd, TITLE, "The exam cannot be taken over Remote Desktop. Sit the exam at the computer itself.\n\nلا يمكن أداء الاختبار عبر سطح المكتب البعيد. أدِّ الاختبار على الجهاز نفسه."));
+        dialog(|| tell(&app, REMOTE_MSG));
         if same() {
             leave_exam(&app);
         }
@@ -423,13 +755,28 @@ fn exam_start_checks(app: AppHandle, gen: u64) {
     if let Some(vm) = virtual_machine() {
         report(&app, "capture");
         let msg = format!("The exam cannot be taken in a virtual machine ({vm}). Use your own computer.\n\nلا يمكن أداء الاختبار داخل جهاز افتراضي. استخدم جهازك الفعلي.");
-        dialog(|| lockdown::tell(hwnd, TITLE, &msg));
+        dialog(|| tell(&app, &msg));
         if same() {
             leave_exam(&app);
         }
         return;
     }
     if !same() {
+        return;
+    }
+
+    // macOS blocks keys for an app only after the person allows it under Accessibility.
+    #[cfg(target_os = "macos")]
+    if !lockdown::keyboard_blocked() && !(lockdown::keyboard_allowed(false) && lockdown::keyboard_on()) {
+        dialog(|| tell(&app, "To protect the exam, macOS must allow Alphavito Academy to block the keyboard.\n\n\
+            Open System Settings → Privacy & Security → Accessibility, switch Alphavito Academy on (enter your Mac password if asked), then open the exam again.\n\n\
+            لحماية الاختبار يجب أن يسمح macOS لتطبيق Alphavito Academy بالتحكم في لوحة المفاتيح. افتح إعدادات النظام ← الخصوصية والأمان ← تسهيلات الاستخدام، وفعّل Alphavito Academy، ثم افتح الاختبار مرة أخرى."));
+        if same() {
+            leave_exam(&app);
+        }
+        // Adds the app to the Accessibility list (switched off) and opens that page.
+        lockdown::keyboard_allowed(true);
+        lockdown::open_accessibility_settings();
         return;
     }
 
@@ -447,7 +794,7 @@ fn exam_start_checks(app: AppHandle, gen: u64) {
              OK closes them now (save your work in them first). Cancel leaves the exam.\n\n\
              هذه البرامج يمكنها تسجيل الشاشة أو مشاركتها ويجب إغلاقها أثناء الاختبار. اضغط OK لإغلاقها الآن، أو Cancel لمغادرة الاختبار."
         );
-        let ok = dialog(|| lockdown::ask(hwnd, TITLE, &msg));
+        let ok = dialog(|| ask(&app, &msg));
         if !same() {
             return;
         }
@@ -457,11 +804,13 @@ fn exam_start_checks(app: AppHandle, gen: u64) {
         let stuck = lockdown::close(&must);
         if !stuck.is_empty() {
             let msg = format!(
-                "Windows did not let the app close: {}. Close it yourself (or restart the computer), then open the exam again.\n\n\
-                 لم يسمح ويندوز للتطبيق بإغلاق البرنامج. أغلقه بنفسك أو أعد تشغيل الجهاز، ثم افتح الاختبار مرة أخرى.",
-                stuck.join(", ")
+                "{} did not let the app close: {}. Close it yourself (or restart the computer), then open the exam again.\n\n\
+                 لم يسمح {} للتطبيق بإغلاق البرنامج. أغلقه بنفسك أو أعد تشغيل الجهاز، ثم افتح الاختبار مرة أخرى.",
+                OS.0,
+                stuck.join(", "),
+                OS.1
             );
-            dialog(|| lockdown::tell(hwnd, TITLE, &msg));
+            dialog(|| tell(&app, &msg));
             if same() {
                 leave_exam(&app);
             }
@@ -514,11 +863,10 @@ fn report_events(app: AppHandle, rx: std::sync::mpsc::Receiver<lockdown::Event>)
             Event::PrintScreen | Event::Snip => banner(&app, "Screenshots are blocked during the exam. This has been recorded. / تصوير الشاشة ممنوع أثناء الاختبار وتم تسجيل ذلك."),
             Event::Copy => banner(&app, "Copying is blocked during the exam. / النسخ ممنوع أثناء الاختبار."),
             Event::CannotClose(n) => {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 {
-                    let hwnd = hwnd_of(&app);
-                    let msg = format!("{n} can record the screen and Windows did not let the app close it, so the exam has been closed. Close {n}, then open the exam again.\n\nلم يتمكن التطبيق من إغلاق {n}، لذلك أُغلق الاختبار. أغلق البرنامج ثم افتح الاختبار مرة أخرى.");
-                    dialog(|| lockdown::tell(hwnd, TITLE, &msg));
+                    let msg = format!("{n} can record the screen and {} did not let the app close it, so the exam has been closed. Close {n}, then open the exam again.\n\nلم يتمكن التطبيق من إغلاق {n}، لذلك أُغلق الاختبار. أغلق البرنامج ثم افتح الاختبار مرة أخرى.", OS.0);
+                    dialog(|| tell(&app, &msg));
                 }
                 leave_exam(&app);
             }
@@ -627,9 +975,13 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_process::init());
+    // The exam-start messages on macOS.
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+    builder
         .invoke_handler(tauri::generate_handler![check_updates, hardware, device_proof])
         .setup(|app| {
             let _ = APP.set(app.handle().clone());
@@ -639,6 +991,15 @@ fn main() {
             build_main_window(app.handle())?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Alphavito Academy");
+        .build(tauri::generate_context!())
+        .expect("error while running Alphavito Academy")
+        .run(|_app, _event| {
+            // Command-Q (or Quit in the Dock menu) during an exam on macOS.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::ExitRequested { api, .. } = _event {
+                if IN_EXAM.load(Ordering::SeqCst) {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
