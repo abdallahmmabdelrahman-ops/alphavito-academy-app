@@ -1005,6 +1005,7 @@ fn report_events(app: AppHandle, rx: std::sync::mpsc::Receiver<lockdown::Event>)
     }
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn is_exam_url(u: &url::Url) -> bool {
     u.host_str() == Some(SITE_HOST) && (u.path() == "/exam" || u.path().starts_with("/exam/"))
 }
