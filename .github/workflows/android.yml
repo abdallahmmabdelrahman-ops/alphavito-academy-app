@@ -1,0 +1,120 @@
+name: Build the Android app (test)
+
+# Builds a test APK of the app for Android phones (arm64 and 32-bit arm) on every push to the
+# android-app branch. Nothing is published: the APK is kept with the run as an artifact.
+#
+# Signing: with the same Alphavito key as the releases (ANDROID_KEYSTORE if set, otherwise the
+# code-signing key WINDOWS_CERT_PFX). Only when neither secret exists is a throwaway key made, and
+# then the test APK cannot be updated by a properly signed APK (uninstall it first).
+on:
+  push:
+    branches: [android-app]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (for example 1.2.4)"
+        required: true
+        default: "1.2.4"
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.event.inputs.version || '1.2.4' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Set the version
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Version must look like 1.2.4"; exit 1; }
+          sed -i -E "0,/^version = \".*\"$/s//version = \"$VERSION\"/" src-tauri/Cargo.toml
+          python - <<'EOF'
+          import json, os
+          p = "src-tauri/tauri.conf.json"
+          c = json.load(open(p, encoding="utf-8"))
+          c["version"] = os.environ["VERSION"]
+          json.dump(c, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+          EOF
+
+      - name: Icons and a placeholder certificate file
+        run: |
+          python -m pip install --quiet pillow
+          python scripts/make_icon.py app-icon.png
+          npm install --no-audit --no-fund
+          npx tauri icon app-icon.png -o src-tauri/icons
+          mkdir -p src-tauri/cert && touch src-tauri/cert/alphavito-codesign.cer
+
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+          PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          ks="$RUNNER_TEMP/alphavito.keystore"; alias=""
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > "$ks"; pass="$KS_PASS"; alias="$KS_ALIAS"; echo "SIGNED_WITH=alphavito" >> "$GITHUB_ENV"
+          elif [ -n "$PFX_B64" ] && [ -n "$PFX_PASS" ]; then
+            echo "$PFX_B64" | base64 -d > "$ks"; pass="$PFX_PASS"; echo "SIGNED_WITH=alphavito" >> "$GITHUB_ENV"
+          else
+            pass="$(openssl rand -hex 24)"; alias="test"
+            keytool -genkeypair -keystore "$ks" -storetype pkcs12 -storepass "$pass" -keypass "$pass" -alias test \
+              -keyalg RSA -keysize 3072 -validity 30 -dname "CN=Alphavito Academy TEST" -noprompt
+            echo "SIGNED_WITH=test" >> "$GITHUB_ENV"
+          fi
+          echo "::add-mask::$pass"
+          type=pkcs12
+          keytool -list -keystore "$ks" -storetype pkcs12 -storepass "$pass" >/dev/null 2>&1 || type=jks
+          if [ -z "$alias" ]; then
+            alias="$(keytool -list -v -keystore "$ks" -storetype "$type" -storepass "$pass" | sed -n 's/^Alias name: //p' | head -1)"
+          fi
+          [ -n "$alias" ] || { echo "::error::Could not read the signing key"; exit 1; }
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\nstoreType=%s\n' "$ks" "$pass" "$alias" "$type" > src-tauri/gen/android/keystore.properties
+
+      - name: Build the APK
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android build --apk --target aarch64 armv7 --ci
+
+      - name: Check and name the APK
+        run: |
+          apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)"
+          [ -n "$apk" ] || { echo "::error::No APK was built"; exit 1; }
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$bt/apksigner" verify --print-certs "$apk" | head -5
+          "$bt/aapt2" dump badging "$apk" | grep -E "^package:|^sdkVersion|^targetSdkVersion|^native-code|uses-permission" || true
+          mkdir -p out
+          suffix=""; [ "$SIGNED_WITH" = "test" ] && suffix="_TEST"
+          cp "$apk" "out/Alphavito.Academy_${VERSION}_android${suffix}.apk"
+          sha256sum out/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alphavito-academy-android
+          path: out/*.apk
+          retention-days: 30

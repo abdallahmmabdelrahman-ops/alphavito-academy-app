@@ -1,4 +1,4 @@
-# Alphavito Academy — Windows and Mac app
+# Alphavito Academy — Windows, Mac and Android app
 
 The secure desktop app for **academy.alphavito.com** (Law 151/2020 training).
 
@@ -48,6 +48,30 @@ these differences:
   recorders that use Apple's ScreenCaptureKit can still record it, so closing those programs is what
   protects the exam. The app can close only programs of the person signed in to the Mac.
 
+## Android app
+
+The same app runs on Android phones (Android 7 or later) as an APK that students install from the
+academy site, not from Google Play. During an exam it blocks screenshots and screen recording, blocks
+copying, hides the system bars, asks Android to pin the app to the screen, refuses to run with
+accessibility apps that can read the screen or on an emulator, and reports leaving the app. A student
+can still unpin it (that is reported). Installed APKs check `android.json` in the downloads repository
+when they open and offer the newer APK, which Android installs over the old one.
+
+**The Android signing key must never change.** Android installs an update only when it is signed with
+the same key as the installed app, and the app's device identity depends on it too. The APK is signed
+with the Alphavito code-signing key (`WINDOWS_CERT_PFX`, the same key `scripts/new-keys.ps1` made and
+you keep offline), or with a separate key when the secrets `ANDROID_KEYSTORE` (the keystore as base64)
+and `ANDROID_KEYSTORE_PASSWORD` (and optionally `ANDROID_KEY_ALIAS`) exist. So do not make new keys
+with `scripts/new-keys.ps1` once the Android app is out: if the Windows certificate ever has to change,
+first copy the current PFX into `ANDROID_KEYSTORE` and its password into `ANDROID_KEYSTORE_PASSWORD`.
+The release stops if the key differs from the one that signed the APK students already have. If the
+key is ever lost, students have to uninstall the app and install the new one, and their phones need
+approving again as exam devices.
+
+**Build and publish the app** builds the APK into each release next to the Windows and Mac files.
+**Build the Android app (test)** builds a test APK, without publishing it, on every push to the
+`android-app` branch (signed with a throwaway key when the secrets are missing).
+
 ## Security of updates
 
 Updates are accepted only if they are signed with the Alphavito update key (checked by the app with
@@ -94,7 +118,8 @@ academy site.
 
 ## Source
 
-`src-tauri/src/main.rs` (the app), `dist/index.html` (start-up screen), `src-tauri/tauri.conf.json`
+`src-tauri/src/lib.rs` (the app), `src-tauri/src/android.rs` and
+`src-tauri/gen/android/app/src/main/java/com/alphavito/academy/ExamLockPlugin.kt` (Android), `dist/index.html` (start-up screen), `src-tauri/tauri.conf.json`
 (settings), `.github/workflows/release.yml` (build, signing and publishing). Built with
 [Tauri](https://tauri.app).
 
