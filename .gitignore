@@ -1,6 +1,10 @@
 node_modules/
 src-tauri/target/
-src-tauri/gen/
+src-tauri/gen/schemas/
+src-tauri/gen/android/app/src/main/res/mipmap-*/
+src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
+src-tauri/gen/android/keystore.properties
+*.jks
 src-tauri/icons/
 src-tauri/cert/
 src-tauri/tauri.windows.conf.json

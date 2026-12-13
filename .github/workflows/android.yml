@@ -1,0 +1,112 @@
+name: Build the Android app (test)
+
+# Builds a test APK of the app for Android phones (arm64 and 32-bit arm) on every push to the
+# android-app branch. Nothing is published: the APK is kept with the run as an artifact.
+#
+# Signing: when the secrets ANDROID_KEYSTORE (the keystore file as base64), ANDROID_KEYSTORE_PASSWORD
+# and ANDROID_KEY_ALIAS exist, the APK is signed with that Alphavito key. Otherwise a throwaway key is
+# made for this run, so the test APK cannot be updated by a later, properly signed APK (uninstall it first).
+on:
+  push:
+    branches: [android-app]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (for example 1.2.4)"
+        required: true
+        default: "1.2.4"
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.event.inputs.version || '1.2.4' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Set the version
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Version must look like 1.2.4"; exit 1; }
+          sed -i -E "0,/^version = \".*\"$/s//version = \"$VERSION\"/" src-tauri/Cargo.toml
+          python - <<'EOF'
+          import json, os
+          p = "src-tauri/tauri.conf.json"
+          c = json.load(open(p, encoding="utf-8"))
+          c["version"] = os.environ["VERSION"]
+          json.dump(c, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+          EOF
+
+      - name: Icons and a placeholder certificate file
+        run: |
+          python -m pip install --quiet pillow
+          python scripts/make_icon.py app-icon.png
+          npm install --no-audit --no-fund
+          npx tauri icon app-icon.png -o src-tauri/icons
+          mkdir -p src-tauri/cert && touch src-tauri/cert/alphavito-codesign.cer
+
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          ks="$RUNNER_TEMP/alphavito.jks"
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KS_ALIAS" ]; then
+            echo "$KS_B64" | base64 -d > "$ks"
+            pass="$KS_PASS"; alias="$KS_ALIAS"
+            echo "SIGNED_WITH=alphavito" >> "$GITHUB_ENV"
+          else
+            pass="$(openssl rand -hex 24)"; alias="test"
+            keytool -genkeypair -keystore "$ks" -storepass "$pass" -keypass "$pass" -alias test \
+              -keyalg RSA -keysize 3072 -validity 30 -dname "CN=Alphavito Academy TEST" -noprompt
+            echo "SIGNED_WITH=test" >> "$GITHUB_ENV"
+          fi
+          echo "::add-mask::$pass"
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$ks" "$pass" "$alias" > src-tauri/gen/android/keystore.properties
+
+      - name: Build the APK
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android build --apk --target aarch64 armv7 --ci
+
+      - name: Check and name the APK
+        run: |
+          apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)"
+          [ -n "$apk" ] || { echo "::error::No APK was built"; exit 1; }
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$bt/apksigner" verify --print-certs "$apk" | head -5
+          "$bt/aapt2" dump badging "$apk" | grep -E "^package:|^sdkVersion|^targetSdkVersion|^native-code|uses-permission" || true
+          mkdir -p out
+          suffix=""; [ "$SIGNED_WITH" = "test" ] && suffix="_TEST"
+          cp "$apk" "out/Alphavito.Academy_${VERSION}_android${suffix}.apk"
+          sha256sum out/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alphavito-academy-android
+          path: out/*.apk
+          retention-days: 30

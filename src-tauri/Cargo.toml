@@ -5,17 +5,25 @@ description = "Alphavito Academy: secure exam app for Law 151/2020 training"
 authors = ["Alphavito"]
 edition = "2021"
 
+# The app is a library so that Android can load it; main.rs starts it on Windows and macOS.
+[lib]
+name = "alphavito_academy_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
 serde_json = "1"
 sha2 = "0.10"
 hex = "0.4"
 url = "2"
+
+# Updates on Windows and macOS (Android updates are installed by Android itself, see android/).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 [target.'cfg(windows)'.dependencies]
 wmi = "0.18"
