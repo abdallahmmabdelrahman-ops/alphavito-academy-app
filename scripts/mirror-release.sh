@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copies one published release (installers, update files and latest.json) from this repository to the
+# Copies one published release (installers, update files, latest.json and android.json) from this repository to the
 # public downloads repository, so the app code can stay private. latest.json is rewritten so installed
 # apps download the update from the downloads repository too.
 # Usage: SRC=owner/app DST=owner/downloads TAG=v1.2.3 SRC_TOKEN=… DST_TOKEN=… bash scripts/mirror-release.sh
@@ -25,6 +25,11 @@ if [ -f "$work/latest.json" ]; then
   sed -i.bak "s#github.com/$SRC/releases/download/#github.com/$DST/releases/download/#g" "$work/latest.json"
   rm -f "$work/latest.json.bak"
   if grep -q "github.com/$SRC/" "$work/latest.json"; then echo "latest.json still points at $SRC" >&2; exit 1; fi
+fi
+if [ -f "$work/android.json" ]; then
+  sed -i.bak "s#github.com/$SRC/releases/download/#github.com/$DST/releases/download/#g" "$work/android.json"
+  rm -f "$work/android.json.bak"
+  if grep -q "github.com/$SRC/" "$work/android.json"; then echo "android.json still points at $SRC" >&2; exit 1; fi
 fi
 
 # Replace an earlier copy of the same release, if any.
