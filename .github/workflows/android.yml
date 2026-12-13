@@ -3,9 +3,9 @@ name: Build the Android app (test)
 # Builds a test APK of the app for Android phones (arm64 and 32-bit arm) on every push to the
 # android-app branch. Nothing is published: the APK is kept with the run as an artifact.
 #
-# Signing: when the secrets ANDROID_KEYSTORE (the keystore file as base64), ANDROID_KEYSTORE_PASSWORD
-# and ANDROID_KEY_ALIAS exist, the APK is signed with that Alphavito key. Otherwise a throwaway key is
-# made for this run, so the test APK cannot be updated by a later, properly signed APK (uninstall it first).
+# Signing: with the same Alphavito key as the releases (ANDROID_KEYSTORE if set, otherwise the
+# code-signing key WINDOWS_CERT_PFX). Only when neither secret exists is a throwaway key made, and
+# then the test APK cannot be updated by a properly signed APK (uninstall it first).
 on:
   push:
     branches: [android-app]
@@ -73,20 +73,28 @@ jobs:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+          PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          ks="$RUNNER_TEMP/alphavito.jks"
-          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KS_ALIAS" ]; then
-            echo "$KS_B64" | base64 -d > "$ks"
-            pass="$KS_PASS"; alias="$KS_ALIAS"
-            echo "SIGNED_WITH=alphavito" >> "$GITHUB_ENV"
+          ks="$RUNNER_TEMP/alphavito.keystore"; alias=""
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > "$ks"; pass="$KS_PASS"; alias="$KS_ALIAS"; echo "SIGNED_WITH=alphavito" >> "$GITHUB_ENV"
+          elif [ -n "$PFX_B64" ] && [ -n "$PFX_PASS" ]; then
+            echo "$PFX_B64" | base64 -d > "$ks"; pass="$PFX_PASS"; echo "SIGNED_WITH=alphavito" >> "$GITHUB_ENV"
           else
             pass="$(openssl rand -hex 24)"; alias="test"
-            keytool -genkeypair -keystore "$ks" -storepass "$pass" -keypass "$pass" -alias test \
+            keytool -genkeypair -keystore "$ks" -storetype pkcs12 -storepass "$pass" -keypass "$pass" -alias test \
               -keyalg RSA -keysize 3072 -validity 30 -dname "CN=Alphavito Academy TEST" -noprompt
             echo "SIGNED_WITH=test" >> "$GITHUB_ENV"
           fi
           echo "::add-mask::$pass"
-          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$ks" "$pass" "$alias" > src-tauri/gen/android/keystore.properties
+          type=pkcs12
+          keytool -list -keystore "$ks" -storetype pkcs12 -storepass "$pass" >/dev/null 2>&1 || type=jks
+          if [ -z "$alias" ]; then
+            alias="$(keytool -list -v -keystore "$ks" -storetype "$type" -storepass "$pass" | sed -n 's/^Alias name: //p' | head -1)"
+          fi
+          [ -n "$alias" ] || { echo "::error::Could not read the signing key"; exit 1; }
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\nstoreType=%s\n' "$ks" "$pass" "$alias" "$type" > src-tauri/gen/android/keystore.properties
 
       - name: Build the APK
         run: |

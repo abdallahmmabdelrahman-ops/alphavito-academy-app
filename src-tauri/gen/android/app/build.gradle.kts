@@ -42,6 +42,7 @@ android {
                 keyPassword = keystoreProperties["password"] as String
                 storeFile = file(keystoreProperties["storeFile"] as String)
                 storePassword = keystoreProperties["password"] as String
+                (keystoreProperties["storeType"] as String?)?.let { storeType = it }
             }
         }
     }

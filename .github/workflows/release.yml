@@ -213,8 +213,10 @@ jobs:
 
   android:
     # Builds the Android APK into the same draft release, with android.json for the app's own
-    # update check. It needs the Alphavito Android signing key: Android only installs an update
-    # signed with the same key, so the key must never change (see the README).
+    # update check. It is signed with the Alphavito code-signing key (WINDOWS_CERT_PFX), or with a
+    # separate Android key when the ANDROID_KEYSTORE secrets exist. Android only installs an update
+    # signed with the same key as the installed app, so the job stops if the key differs from the one
+    # that signed the APK students already have (see the README).
     needs: windows
     runs-on: ubuntu-latest
     env:
@@ -226,9 +228,10 @@ jobs:
 
       - name: Check the signing key
         env:
-          HAS_KS: ${{ secrets.ANDROID_KEYSTORE != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_KS: ${{ secrets.ANDROID_KEYSTORE != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_PFX: ${{ secrets.WINDOWS_CERT_PFX != '' && secrets.WINDOWS_CERT_PASSWORD != '' }}
         run: |
-          [ "$HAS_KS" = "true" ] || { echo "::error::Secrets ANDROID_KEYSTORE, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS are needed for the Android app"; exit 1; }
+          [ "$HAS_KS" = "true" ] || [ "$HAS_PFX" = "true" ] || { echo "::error::No signing key for the Android app (WINDOWS_CERT_PFX or ANDROID_KEYSTORE)"; exit 1; }
 
       - uses: actions/setup-java@v4
         with:
@@ -276,10 +279,23 @@ jobs:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+          PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          ks="$RUNNER_TEMP/alphavito.jks"
-          echo "$KS_B64" | base64 -d > "$ks"
-          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$ks" "$KS_PASS" "$KS_ALIAS" > src-tauri/gen/android/keystore.properties
+          ks="$RUNNER_TEMP/alphavito.keystore"
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > "$ks"; pass="$KS_PASS"; alias="$KS_ALIAS"
+          else
+            echo "$PFX_B64" | base64 -d > "$ks"; pass="$PFX_PASS"; alias=""
+          fi
+          echo "::add-mask::$pass"
+          type=pkcs12
+          keytool -list -keystore "$ks" -storetype pkcs12 -storepass "$pass" >/dev/null 2>&1 || type=jks
+          if [ -z "$alias" ]; then
+            alias="$(keytool -list -v -keystore "$ks" -storetype "$type" -storepass "$pass" | sed -n 's/^Alias name: //p' | head -1)"
+          fi
+          [ -n "$alias" ] || { echo "::error::Could not read the signing key"; exit 1; }
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\nstoreType=%s\n' "$ks" "$pass" "$alias" "$type" > src-tauri/gen/android/keystore.properties
 
       - name: Build the APK
         run: |
@@ -293,6 +309,17 @@ jobs:
           bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           "$bt/apksigner" verify --print-certs "$apk" | head -3
           if "$bt/apksigner" verify --print-certs "$apk" | grep -q "TEST"; then echo "::error::The APK is signed with a test key"; exit 1; fi
+          # Same key as the APK students already have, or installed apps could never update.
+          prev_json="https://github.com/${GITHUB_REPOSITORY_OWNER}/alphavito-academy-downloads/releases/latest/download/android.json"
+          if curl -fsSL "$prev_json" -o prev.json; then
+            curl -fsSL "$(jq -r .url prev.json)" -o prev.apk
+            old="$("$bt/apksigner" verify --print-certs prev.apk | grep -m1 'SHA-256 digest')"
+            new="$("$bt/apksigner" verify --print-certs "$apk" | grep -m1 'SHA-256 digest')"
+            echo "Published: $old"; echo "New:       $new"
+            [ "$old" = "$new" ] || { echo "::error::This APK is signed with a different key from the published one, so installed apps could not update. Use the original key."; exit 1; }
+          else
+            echo "No Android app published yet: this release sets the key."
+          fi
           mkdir -p out
           name="Alphavito.Academy_${VERSION}_android.apk"
           cp "$apk" "out/$name"

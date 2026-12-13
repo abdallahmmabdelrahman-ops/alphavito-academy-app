@@ -58,10 +58,15 @@ can still unpin it (that is reported). Installed APKs check `android.json` in th
 when they open and offer the newer APK, which Android installs over the old one.
 
 **The Android signing key must never change.** Android installs an update only when it is signed with
-the same key as the installed app, and the app's device identity depends on it too. The key is kept as
-three Actions secrets: `ANDROID_KEYSTORE` (the keystore file as base64), `ANDROID_KEYSTORE_PASSWORD`
-and `ANDROID_KEY_ALIAS`. If it is ever lost, students have to uninstall the app and install the new
-one, and their phones need approving again as exam devices.
+the same key as the installed app, and the app's device identity depends on it too. The APK is signed
+with the Alphavito code-signing key (`WINDOWS_CERT_PFX`, the same key `scripts/new-keys.ps1` made and
+you keep offline), or with a separate key when the secrets `ANDROID_KEYSTORE` (the keystore as base64)
+and `ANDROID_KEYSTORE_PASSWORD` (and optionally `ANDROID_KEY_ALIAS`) exist. So do not make new keys
+with `scripts/new-keys.ps1` once the Android app is out: if the Windows certificate ever has to change,
+first copy the current PFX into `ANDROID_KEYSTORE` and its password into `ANDROID_KEYSTORE_PASSWORD`.
+The release stops if the key differs from the one that signed the APK students already have. If the
+key is ever lost, students have to uninstall the app and install the new one, and their phones need
+approving again as exam devices.
 
 **Build and publish the app** builds the APK into each release next to the Windows and Mac files.
 **Build the Android app (test)** builds a test APK, without publishing it, on every push to the
