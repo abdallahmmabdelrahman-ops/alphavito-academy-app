@@ -1005,6 +1005,7 @@ fn report_events(app: AppHandle, rx: std::sync::mpsc::Receiver<lockdown::Event>)
     }
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn is_exam_url(u: &url::Url) -> bool {
     u.host_str() == Some(SITE_HOST) && (u.path() == "/exam" || u.path().starts_with("/exam/"))
 }
@@ -1082,7 +1083,14 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .on_page_load(move |w, payload| {
             if payload.event() == PageLoadEvent::Finished {
                 if let Some(main) = handle.get_webview_window(w.label()) {
-                    set_exam_mode(&main, is_exam_url(payload.url()));
+                    // On Android the lock (and its "pin this app" step) starts on the exam paper itself, never on a
+                    // page that answers a form such as /exam/start: pinning can make Android load the page again,
+                    // and it cannot show a form's answer twice (net::ERR_CACHE_MISS).
+                    #[cfg(target_os = "android")]
+                    let on = payload.url().host_str() == Some(SITE_HOST) && payload.url().path() == "/exam";
+                    #[cfg(not(target_os = "android"))]
+                    let on = is_exam_url(payload.url());
+                    set_exam_mode(&main, on);
                 }
             }
         })

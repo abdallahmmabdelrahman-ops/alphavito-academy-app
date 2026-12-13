@@ -366,6 +366,9 @@ class ExamLockPlugin(private val activity: Activity) : Plugin(activity) {
     WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
     backBlock.isEnabled = false
     clipboard().removePrimaryClipChangedListener(clipboardWatch)
+    // The pages behind the exam include ones that came from a form (start, hand in). Android's back button
+    // would try to show those again and fail with net::ERR_CACHE_MISS, so the exam leaves no history behind.
+    webView?.clearHistory()
     if (pinned()) {
       try { activity.stopLockTask() } catch (e: Exception) {}
     }
