@@ -50,7 +50,9 @@
     // The app must be up to date before it opens the academy. A newer signed release is installed
     // first (the app then restarts into it). If the check cannot be made, the app stops here with
     // "Try again", so nobody can skip an update by blocking the connection.
-    core.invoke("check_updates").catch(function () {
+    core.invoke("check_updates").catch(function (e) {
+      // Errors the app words for people start with "USER:"; anything else is a failed check.
+      if (typeof e === "string" && e.indexOf("USER:") === 0) throw e.slice(5);
       throw "Could not check for app updates. Check your internet connection and press Try again. / تعذّر التحقق من وجود تحديث للتطبيق. تحقّق من اتصالك بالإنترنت ثم اضغط Try again.";
     }).then(function (installed) {
       if (installed) { setStatus("Restarting with the new version…"); return new Promise(function () {}); }
