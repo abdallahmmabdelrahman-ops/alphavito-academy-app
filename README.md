@@ -152,3 +152,8 @@ With an Apple Developer account, macOS opens the app with no warning and no pass
 
 The next release is then signed and notarized by Apple. Because the signature changes once, Mac users
 switch Accessibility on one more time after that update.
+
+## Microsoft Store
+
+The Windows app can also be published in the Microsoft Store, which signs it so Windows installs it
+without Smart App Control or SmartScreen warnings. See [store/README.md](store/README.md).

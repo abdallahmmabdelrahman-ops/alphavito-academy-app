@@ -41,6 +41,16 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_Shell",
 ] }
 
+# Microsoft Store copies: which package this is, and updates through the Store (see store.rs).
+windows = { version = "0.58", features = [
+    "ApplicationModel",
+    "Foundation",
+    "Foundation_Collections",
+    "Services_Store",
+    "Win32_Foundation",
+    "Win32_UI_Shell",
+] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-plugin-dialog = "2"
 core-foundation = "0.10"
