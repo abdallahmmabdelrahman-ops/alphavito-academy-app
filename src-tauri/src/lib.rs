@@ -909,10 +909,18 @@ fn exam_start_checks(app: AppHandle, gen: u64) {
         names.sort_by_key(|n| n.to_lowercase());
         names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         let list = names.iter().map(|n| format!("  • {n}")).collect::<Vec<_>>().join("\n");
+        #[cfg(target_os = "macos")]
+        let what = ("These programs (web browsers included) can record or share the screen and must be closed for the exam",
+            "هذه البرامج (ومنها متصفحات الإنترنت) يمكنها تسجيل الشاشة أو مشاركتها ويجب إغلاقها أثناء الاختبار");
+        #[cfg(not(target_os = "macos"))]
+        let what = ("These programs can record or share the screen and must be closed for the exam",
+            "هذه البرامج يمكنها تسجيل الشاشة أو مشاركتها ويجب إغلاقها أثناء الاختبار");
         let msg = format!(
-            "These programs can record or share the screen and must be closed for the exam:\n\n{list}\n\n\
-             OK closes them now (save your work in them first). Cancel leaves the exam.\n\n\
-             هذه البرامج يمكنها تسجيل الشاشة أو مشاركتها ويجب إغلاقها أثناء الاختبار. اضغط OK لإغلاقها الآن، أو Cancel لمغادرة الاختبار."
+            "{}:\n\n{list}\n\n\
+             You can close them yourself and then press OK, or press OK and the app closes them now (save your work in them first). \
+             Cancel leaves the exam. Any of them opened during the exam is closed again.\n\n\
+             {}. يمكنك إغلاقها بنفسك ثم الضغط على OK، أو اضغط OK ليغلقها التطبيق الآن (احفظ عملك فيها أولًا). اضغط Cancel لمغادرة الاختبار. وأي برنامج منها يُفتح أثناء الاختبار يُغلق مرة أخرى.",
+            what.0, what.1
         );
         let ok = dialog(|| ask(&app, &msg));
         if !same() {
