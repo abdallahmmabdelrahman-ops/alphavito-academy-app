@@ -55,7 +55,7 @@
       if (typeof e === "string" && e.indexOf("USER:") === 0) throw e.slice(5);
       throw "Could not check for app updates. Check your internet connection and press Try again. / تعذّر التحقق من وجود تحديث للتطبيق. تحقّق من اتصالك بالإنترنت ثم اضغط Try again.";
     }).then(function (installed) {
-      if (installed) { setStatus("Restarting with the new version…"); return new Promise(function () {}); }
+      if (installed) { if (!window.avKeepStatus) setStatus("Restarting with the new version…"); return new Promise(function () {}); }
       setStatus("Identifying this computer…");
       return core.invoke("hardware");
     }).then(function (id) {

@@ -1,0 +1,104 @@
+name: Build the Microsoft Store package
+
+# Builds the Windows app as an MSIX package for the Microsoft Store. Nothing is published or sent to
+# the Store: the package is attached to this run as an artifact.
+#
+# Run it from the Actions tab ("Run workflow") with the version and the three identity values that
+# Partner Center shows under Product management > Product identity. The run's artifact holds:
+#   AlphavitoAcademy_<version>_x64.msix       upload this to Partner Center (Microsoft signs it)
+#   AlphavitoAcademy_<version>_x64_test.msix  a test copy signed with a throwaway certificate
+#   AlphavitoAcademy_store_test.cer           that certificate (see store/README.md to try the test copy)
+#
+# On pull requests it also runs with test identity values, to check the package still builds.
+# The .exe installer and its own updates (release.yml) are not affected.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (for example 1.2.7); each Store upload needs a higher one"
+        required: true
+      identity_name:
+        description: "Package/Identity/Name from Partner Center"
+        required: true
+      publisher:
+        description: "Package/Identity/Publisher from Partner Center (starts with CN=)"
+        required: true
+      publisher_display_name:
+        description: "Package/Properties/PublisherDisplayName from Partner Center"
+        required: true
+  pull_request:
+    paths:
+      - "store/**"
+      - "scripts/make_msix.ps1"
+      - "scripts/make_store_assets.py"
+      - ".github/workflows/store.yml"
+      - "src-tauri/**"
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ github.event.inputs.version || '1.0.0' }}
+      IDENTITY_NAME: ${{ github.event.inputs.identity_name || 'Alphavito.AlphavitoAcademyTest' }}
+      PUBLISHER: ${{ github.event.inputs.publisher || 'CN=Alphavito Store Test' }}
+      PUBLISHER_DISPLAY_NAME: ${{ github.event.inputs.publisher_display_name || 'Alphavito' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Set the version
+        shell: pwsh
+        env:
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.2.7" }
+          (Get-Content src-tauri/Cargo.toml -Raw) -replace '(?m)^version = ".*"$', "version = `"$env:VERSION`"" | Set-Content src-tauri/Cargo.toml -NoNewline
+          $c = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $c.version = $env:VERSION
+          # The Store copy never uses the update key (it updates through the Store), but keep it the same.
+          if ($env:PUBKEY) { $c.plugins.updater.pubkey = $env:PUBKEY.Trim() }
+          $c | ConvertTo-Json -Depth 20 | Set-Content src-tauri/tauri.conf.json
+
+      - name: Icons and a placeholder certificate file
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pillow
+          python scripts/make_icon.py app-icon.png
+          npm install --no-audit --no-fund
+          npx tauri icon app-icon.png -o src-tauri/icons
+          New-Item -ItemType Directory -Force src-tauri/cert | Out-Null
+          New-Item -ItemType File -Force src-tauri/cert/alphavito-codesign.cer | Out-Null
+
+      - name: Build the app (no installer)
+        run: npx tauri build --no-bundle
+
+      - name: Pack the MSIX
+        shell: pwsh
+        run: |
+          $exe = "src-tauri/target/release/alphavito-academy.exe"
+          if (-not (Test-Path $exe)) { throw "Built app not found at $exe" }
+          ./scripts/make_msix.ps1 -Exe $exe -Version $env:VERSION -IdentityName $env:IDENTITY_NAME `
+            -Publisher $env:PUBLISHER -PublisherDisplayName $env:PUBLISHER_DISPLAY_NAME -Out out -TestSign
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alphavito-academy-store-${{ env.VERSION }}
+          path: |
+            out/*.msix
+            out/*.cer

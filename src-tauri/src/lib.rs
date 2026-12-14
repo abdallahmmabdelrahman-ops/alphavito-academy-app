@@ -36,6 +36,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 mod lockdown;
+#[cfg(windows)]
+mod store;
 #[cfg(target_os = "android")]
 mod android;
 
@@ -517,6 +519,37 @@ async fn install_update(app: &AppHandle) -> Result<bool, String> {
         .timeout(Duration::from_secs(60))
         .build()
         .map_err(|e| e.to_string())?;
+    // A Microsoft Store copy updates through the Store, still before the academy opens. A test
+    // package installed by hand is not in the Store and is not updated.
+    #[cfg(windows)]
+    match store::install() {
+        store::Install::Store => {
+            let owner = hwnd_of(app);
+            if owner == 0 {
+                return Err("The app window is not ready.".into());
+            }
+            set_status(app, "Checking the Microsoft Store for updates…");
+            let updated = tauri::async_runtime::spawn_blocking(move || store::update(owner))
+                .await
+                .map_err(|e| e.to_string())??;
+            if updated {
+                // Windows usually closes the app itself to finish the update; if it has not, close it
+                // so the next start runs the new version.
+                set_status(app, "Update installed. Open Alphavito Academy again from the Start menu. / تم تثبيت التحديث. افتح Alphavito Academy مرة أخرى من قائمة ابدأ.");
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.eval("window.avKeepStatus = true");
+                }
+                let a = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(6));
+                    a.exit(0);
+                });
+            }
+            return Ok(updated);
+        }
+        store::Install::TestPackage => return Ok(false),
+        store::Install::Installer => {}
+    }
     match updater.check().await {
         Ok(Some(update)) => {
             let version = update.version.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '.'), "");
