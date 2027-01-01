@@ -70,7 +70,7 @@ def trace(tag):  # everything Android wrote about the app going away
 def done():
     c = crashed(); ck("no crash", PKG not in c)
     if PKG in c:
-        for l in s("logcat -d -b crash | grep -E 'signal|Abort|Cmdline|#|Exception|at com|Caused|panick'").splitlines()[:110]: print("   CRASH", l[6:300])
+        for l in s("logcat -d -b crash | grep -E 'signal|Abort|Cmdline|#|Exception|at com|Caused|panick'").splitlines()[:60]: print("   CRASH", l[6:300])
         for l in s("logcat -d | grep -i -E 'RustStdout|panick|JNI DETECTED|AndroidRuntime'").splitlines()[-25:]: print("   RUST", l[6:300])
     print("RESULT", "ALL PASS" if not bad else "FAILED: " + ", ".join(bad)); sys.exit(1 if bad else 0)
 s("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put secure immersive_mode_confirmations confirmed")
@@ -109,3 +109,9 @@ if sys.argv[1] == "lock":  # test build against stub.py
         tap("^BACK HOME"); ck(f"exam {turn}: home again", bool(wait("START EXAM", 30)))
         if turn == 1: ck("no leave reported in a clean exam", "appleave" not in open("stub.log").read())
     s("input keyevent BACK"); time.sleep(1); t = text(); ck("back after an exam shows no form error", "ERR_" not in t, t[:120]); print(open("stub.log").read()); done()
+
+if sys.argv[1] == "back":  # leaving the app with Android's back button from the home page
+    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); time.sleep(60); sh("logcat", "-b", "all", "-c")  # Google's own start-up work settles first
+    for n in range(8):
+        launch(); wait("START EXAM", 60); s("input keyevent BACK"); time.sleep(4); print("   round", n, "after back:", text()[:80], "| process", s(f"pidof {PKG}").strip() or "gone", flush=True)
+    done()

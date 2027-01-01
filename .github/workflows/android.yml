@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   apk:
+    if: false
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ github.event.inputs.version || '1.2.7' }}
@@ -187,7 +188,7 @@ jobs:
   lock:
     needs: lockapk
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { api: [34], code: [new, old], copy: [1, 2] } }
+    strategy: { fail-fast: false, matrix: { api: [34], code: [new, old], copy: [back] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -207,7 +208,65 @@ jobs:
           profile: pixel_5
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: |
-            (python3 scripts/android-test/stub.py > stub.log 2>&1 &) ; sleep 2 ; python3 scripts/android-test/drive.py lock
+            (python3 scripts/android-test/stub.py > stub.log 2>&1 &) ; sleep 2 ; python3 scripts/android-test/drive.py ${{ matrix.copy }}
+
+  diagapk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: x86_64-linux-android }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri, key: x86 }
+      - name: Build against the stand-in academy
+        run: |
+          sed -i 's/^strip = true/strip = false/' src-tauri/Cargo.toml
+          sed -i 's/^android {/android {\n    packaging { jniLibs.keepDebugSymbols.add("**\/*.so") }/' src-tauri/gen/android/app/build.gradle.kts
+          sed -i -E '0,/^version = ".*"$/s//version = "1.2.7"/' src-tauri/Cargo.toml
+          sed -i 's/"version": "1.0.0"/"version": "1.2.7"/' src-tauri/tauri.conf.json
+          python3 -m pip install --quiet --break-system-packages pillow
+          python3 scripts/make_icon.py
+          npm install --no-audit --no-fund
+          npx tauri icon app-icon.json -o src-tauri/icons
+          mkdir -p src-tauri/cert && touch src-tauri/cert/alphavito-codesign.cer
+          ks="$RUNNER_TEMP/t.keystore"
+          keytool -genkeypair -keystore "$ks" -storetype pkcs12 -storepass testtest -keypass testtest -alias test -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Alphavito Academy TEST" -noprompt
+          printf 'storeFile=%s\npassword=testtest\nkeyAlias=test\nstoreType=pkcs12\n' "$ks" > src-tauri/gen/android/keystore.properties
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android build --apk --target x86_64 --ci --features tauri/devtools
+          mkdir -p t && cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)" t/diag.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: diag, path: t/diag.apk, retention-days: 3 }
+
+  diag:
+    needs: diagapk
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { api: [34] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: diag, path: . }
+
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          python3 -m pip install --quiet --break-system-packages pillow websocket-client
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            python3 scripts/android-test/cdp.py
 
   desktop:
     if: false  # for now: only looking for the crash
