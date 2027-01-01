@@ -229,7 +229,7 @@ jobs:
           npm install --no-audit --no-fund
           npx tauri icon app-icon.json -o src-tauri/icons
           mkdir -p src-tauri/cert && touch src-tauri/cert/alphavito-codesign.cer
-          npx tauri build --debug --no-bundle --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          if [ "$RUNNER_OS" = Windows ] && [ "${{ matrix.mode }}" = live ]; then npx tauri build --debug --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'; ls -la src-tauri/target/debug/bundle/nsis; else npx tauri build --debug --no-bundle --config '{"bundle":{"createUpdaterArtifacts":false}}'; fi
       - name: Open it and look
         run: |
           exe="$(ls src-tauri/target/debug/alphavito-academy.exe src-tauri/target/debug/alphavito-academy 2>/dev/null | head -1)"
@@ -238,3 +238,16 @@ jobs:
           for i in 1 2 3 4; do sleep 2; python scripts/android-test/shot.py "${{ matrix.os }}-${{ matrix.mode }}-start$i" 700; done
           for i in 1 2 3 4 5 6; do sleep 6; python scripts/android-test/shot.py "${{ matrix.os }}-${{ matrix.mode }}-later$i" 700; done
           cat app.log stub.log 2>/dev/null || true
+      - name: Icons inside the Windows files
+        if: runner.os == 'Windows' && matrix.mode == 'live'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $i = 0
+          foreach ($f in @((Get-ChildItem src-tauri/target/debug/bundle/nsis/*.exe)[0].FullName, (Resolve-Path src-tauri/target/debug/alphavito-academy.exe).Path)) {
+            $m = New-Object IO.MemoryStream
+            [System.Drawing.Icon]::ExtractAssociatedIcon($f).ToBitmap().Save($m, [System.Drawing.Imaging.ImageFormat]::Png)
+            $b = [Convert]::ToBase64String($m.ToArray()); "PIC-BEGIN exe-icon$i 32"
+            for ($k = 0; $k -lt $b.Length; $k += 2000) { "PIC " + $b.Substring($k, [Math]::Min(2000, $b.Length - $k)) }
+            "PIC-END"; $i++
+          }
