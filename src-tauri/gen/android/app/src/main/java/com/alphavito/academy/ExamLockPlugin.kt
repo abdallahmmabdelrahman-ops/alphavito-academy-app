@@ -121,18 +121,32 @@ class ExamLockPlugin(first: Activity) : Plugin(first) {
     val old = webView
     activity = newActivity
     webView = newWebView
+    // Tauri's own back button handling stays on the first window, so the new one gets its own. backBlock comes last
+    // and so wins during an exam.
+    newActivity.onBackPressedDispatcher.addCallback(newActivity, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        if (newWebView.canGoBack()) {
+          newWebView.goBack()
+        } else {
+          isEnabled = false
+          newActivity.onBackPressedDispatcher.onBackPressed()
+          isEnabled = true
+        }
+      }
+    })
     newActivity.onBackPressedDispatcher.addCallback(newActivity, backBlock)
     // The new page starts at the opening screen, which ends the exam lock as any page outside the exam does.
     // Until then the new window is locked like the old one.
     if (inExam) lockWindow()
     if (old != null && old !== newWebView) {
-      Handler(Looper.getMainLooper()).post {
+      // Not at once: the old page may still be sending its "left the exam" report.
+      Handler(Looper.getMainLooper()).postDelayed({
         try {
           old.stopLoading()
           (old.parent as? ViewGroup)?.removeView(old)
           old.destroy()
         } catch (e: Exception) {}
-      }
+      }, 2000)
     }
   }
 
@@ -506,6 +520,8 @@ class ExamLockPlugin(first: Activity) : Plugin(first) {
     clearClipboard()
     val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
     bars.hide(WindowInsetsCompat.Type.systemBars())
+    // A rebuilt window whose page is not there yet: that page starts at the opening screen, outside the exam.
+    if (activity !== this.activity) return
     // Accessibility apps switched on during the exam, or the app unpinned: leave the exam.
     val readers = screenReaders()
     if (readers.isNotEmpty()) {
@@ -521,6 +537,8 @@ class ExamLockPlugin(first: Activity) : Plugin(first) {
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
+    // The web view reads the phone's font size only when it is made.
+    webView?.settings?.textZoom = (newConfig.fontScale * 100).toInt()
     if (inExam && activity.isInMultiWindowMode && !reportedMultiWindow) {
       reportedMultiWindow = true
       eval(leftJs)
