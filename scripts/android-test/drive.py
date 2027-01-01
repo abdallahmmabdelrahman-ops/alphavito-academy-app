@@ -269,6 +269,11 @@ if sys.argv[1] == "rebuild":  # Android builds a new window for the app while it
     CHANGES = {"a": ("display size", lambda: s(f"wm density {dens - 40}")), "b": ("font size", lambda: s("settings put system font_scale 1.3")), "c": ("dark mode", lambda: s("cmd uimode night yes")), "d": ("language", lambda: s(f"cmd locale set-app-locales {PKG} --locales ar-EG"))}
     if turn[0] == "x":  # whole exams on a freshly opened app: does it ever close during one, and why?
         rec = open("all.log", "wb"); subprocess.Popen(["adb", "logcat", "-b", "all"], stdout=rec, stderr=subprocess.STDOUT); s("settings put global av_test 1"); good = total = 0
+        if turn.startswith("xc"):  # let the phone's Google services finish restarting after the first start: Android closes apps when they do
+            for _ in range(20):
+                if "gms.persistent (pid" in open("all.log", errors="replace").read(): break
+                time.sleep(15)
+            print("   Google services restarted:", "gms.persistent (pid" in open("all.log", errors="replace").read(), flush=True); time.sleep(20)
         for n in range(12):
             stop(); time.sleep(0 if turn.startswith("xq") else 4); launch()
             if not see("HOME PAGE", 90): total += 1; where = "opening"; ok = False
