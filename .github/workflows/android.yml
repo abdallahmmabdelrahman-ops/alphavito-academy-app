@@ -150,7 +150,7 @@ jobs:
 
   lockapk:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { code: [new, old] } }
+    strategy: { fail-fast: false, matrix: { code: [new] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -191,7 +191,7 @@ jobs:
     needs: lockapk
     runs-on: ubuntu-latest
     env: { TURN: "${{ matrix.turn }}" }
-    strategy: { fail-fast: false, matrix: { include: [{api: 34, code: new, copy: starts, gpu: swiftshader_indirect, turn: clear, k: 0}, {api: 34, code: new, copy: starts, gpu: swiftshader_indirect, turn: clear, k: 1}, {api: 34, code: new, copy: starts, gpu: swiftshader_indirect, turn: stop, k: 2}, {api: 34, code: new, copy: starts, gpu: swiftshader_indirect, turn: back, k: 3}, {api: 34, code: new, copy: starts, gpu: swiftshader_indirect, turn: swipe, k: 4}, {api: 34, code: old, copy: starts, gpu: swiftshader_indirect, turn: clear, k: 5}, {api: 34, code: old, copy: starts, gpu: swiftshader_indirect, turn: clear, k: 6}, {api: 34, code: old, copy: starts, gpu: swiftshader_indirect, turn: stop, k: 7}, {api: 34, code: old, copy: starts, gpu: swiftshader_indirect, turn: back, k: 8}, {api: 34, code: old, copy: starts, gpu: swiftshader_indirect, turn: swipe, k: 9}, {api: 35, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: r3, k: 20}, {api: 35, code: new, copy: student, gpu: swiftshader_indirect, turn: a, k: 21}] } }
+    strategy: { fail-fast: false, matrix: { include: [{api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: r1, k: 0}, {api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: r2, k: 1}, {api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: r3, k: 2}, {api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: r4, k: 3}, {api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: r5, k: 4}, {api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: r6, k: 5}, {api: 34, code: new, copy: student, gpu: swiftshader_indirect, turn: a, k: 6}, {api: 34, code: new, copy: student, gpu: swiftshader_indirect, turn: a, k: 7}, {api: 34, code: new, copy: student, gpu: swiftshader_indirect, turn: a, k: 8}, {api: 34, code: new, copy: starts, gpu: swiftshader_indirect, turn: clear, k: 9}, {api: 34, code: new, copy: starts, gpu: swiftshader_indirect, turn: clear, k: 10}, {api: 34, code: new, copy: starts, gpu: swiftshader_indirect, turn: swipe, k: 11}, {api: 35, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: r3, k: 12}, {api: 35, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: r4, k: 13}, {api: 36, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: r1, k: 14}, {api: 36, code: new, copy: student, gpu: swiftshader_indirect, turn: a, k: 15}, {api: 35, code: new, copy: student, gpu: swiftshader_indirect, turn: a, k: 16}] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -274,9 +274,8 @@ jobs:
             python3 scripts/android-test/cdp.py
 
   desktop:
-    if: false  # passed in run 53208033800
     runs-on: ${{ matrix.os }}
-    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest], mode: [live, exam], exclude: [{ os: macos-latest, mode: exam }] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-latest], mode: [live] } }
     defaults: { run: { shell: bash } }
     env: { PUBKEY: "${{ vars.TAURI_UPDATER_PUBKEY }}", PYTHONUTF8: "1" }
     steps:

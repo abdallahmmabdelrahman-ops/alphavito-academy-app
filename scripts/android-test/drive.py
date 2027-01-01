@@ -192,7 +192,7 @@ if sys.argv[1] == "refuse":  # the app refuses the exam (as it does in any emula
     log = lambda r: open("stub.log").read().count(r)
     print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); bad_n = total = 0; kinds = []
     for n in range(7):
-        s(f"pm clear {PKG}"); launch()
+        s(f"pm clear {PKG}"); time.sleep(4); launch()
         if not wait("START EXAM", 90): shot(f"nohome{n}"); print("   no home page", cdp(WHAT)); continue
         for m in range(4):
             total += 1; sh("logcat", "-b", "all", "-c"); k = log("POST /exam/start"); h = log("STUB GET / "); tap("^START EXAM")
@@ -210,10 +210,10 @@ if sys.argv[1] == "refuse":  # the app refuses the exam (as it does in any emula
 if sys.argv[1] == "starts":  # the app is opened over and over: does it ever close by itself, and what does Android say about it?
     print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); how = os.environ.get("TURN", "clear"); gone = []; log = lambda r: open("stub.log").read().count(r); launch(); time.sleep(40)
     for n in range(40):
-        if how == "clear": s(f"pm clear {PKG}")
+        if how == "clear": s(f"pm clear {PKG}"); time.sleep(4)
         elif how == "stop": stop()
         elif how == "back": s("input keyevent BACK"); time.sleep(1.5)
-        elif how == "swipe": s(f"am stack list | grep -o 'taskId=[0-9]*: {PKG}' | head -1 | grep -o '[0-9]*' | head -1 | xargs -r am stack remove"); time.sleep(0.5)
+        elif how == "swipe": s(f"am stack list | grep -o 'taskId=[0-9]*: {PKG}' | head -1 | grep -o '[0-9]*' | head -1 | xargs -r am stack remove"); time.sleep(4)
         sh("logcat", "-b", "all", "-c"); h = log("STUB GET / "); launch(); e = time.time() + 25
         while time.time() < e and log("STUB GET / ") == h: time.sleep(1)
         time.sleep(1.5); pid = s(f"pidof {PKG}").strip()
@@ -270,7 +270,7 @@ if sys.argv[1] == "rebuild":  # Android builds a new window for the app while it
     if turn[0] == "r":  # refused and sent home, over and over, on a fresh app each time
         good = total = rebuilt = 0
         for n in range(10):
-            s(f"settings put global av_test 0; pm clear {PKG}"); s("logcat -b events -c"); launch()
+            s(f"settings put global av_test 0; pm clear {PKG}"); time.sleep(4); s("logcat -b events -c"); launch()
             if not see("HOME PAGE", 90): total += 1; shot(f"nohome{n}"); continue
             for m in range(4):
                 total += 1; h = log("STUB GET / "); a = start(); r = wait("emulator", 20); tap("(?i)^ok$"); time.sleep(1); d = see("HOME PAGE", 15)
