@@ -206,3 +206,21 @@ if sys.argv[1] == "refuse":  # the app refuses the exam (as it does in any emula
             for l in s("logcat -d -b all | grep -v -i -E 'nativeloader|BindAttrib|uiautomator|Aconfig|RustStdout'" + (f" | grep -E ' {pid} |am_|wm_|webview|chromium|sandbox|has died'" if pid else " | grep -E 'am_|has died|libc|DEBUG|lowmem'") + " | tail -70").splitlines(): print("   LOGCAT", l[6:250])
             s("input keyevent HOME"); time.sleep(2); launch(); time.sleep(4); print("   after leaving and coming back | reader:", text()[:60], "|", cdp(WHAT), flush=True); shot(f"back{n}_{m}"); stop(); break
     ck("after every refused exam the student is back on a working home page", bad_n == 0, f"{total - bad_n} of {total} fine {kinds}"); print("\n".join(x for x in open("stub.log").read().splitlines()[-40:])); done()
+
+if sys.argv[1] == "rebuild":  # Android builds a new window for the app while it runs: does everything follow?
+    log = lambda r: open("stub.log").read().count(r)
+    made = lambda: len(re.findall(r"wm_relaunch\w*activity: \[[^\n]*alphavito", s("logcat -d -b events")))
+    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); dens = int(re.findall(r"(\d+)", s("wm density"))[-1])
+    CHANGES = [("display size", lambda on: s(f"wm density {dens - 40 if on else dens}")), ("font size", lambda on: s(f"settings put system font_scale {'1.15' if on else '1.0'}")),
+        ("dark mode", lambda on: s(f"cmd uimode night {'yes' if on else 'no'}")), ("language", lambda on: s("am broadcast -a com.android.intent.action.SET_LOCALE --es com.android.intent.extra.LOCALE " + ("ar_EG" if on else "en_US") + " com.android.customlocale2 >/dev/null; " + f"cmd locale set-app-locales {PKG} --locales {'ar-EG' if on else 'en-US'}"))]
+    def exam(tag):  # a whole exam, with every part of the lock checked
+        k, b = log("POST /exam/start"), log("POST /exam/submit"); leaves = log("appleave"); g0 = tap("^START EXAM"); time.sleep(4); ck(f"{tag}: exam starts", log("POST /exam/start") > k, g0); g = accept(); time.sleep(2)
+        ck(f"{tag}: pinned", pinned(), g); ck(f"{tag}: screenshot blocked", secure(shot(tag.replace(" ", "-")))); ck(f"{tag}: status bar hidden", not bars()); s("input keyevent BACK"); time.sleep(1.5); ck(f"{tag}: back button does nothing", "EXAM PAPER" in wait("EXAM PAPER", 10)); ck(f"{tag}: no leave reported", log("appleave") == leaves)
+        tap("^HAND IN"); ck(f"{tag}: handed in", bool(wait("RESULT PAGE", 25)) and log("POST /exam/submit") > b); time.sleep(2); ck(f"{tag}: unlocked afterwards", not pinned() and bars() and not secure(shot(tag.replace(" ", "-") + "-after")))
+        tap("^BACK HOME"); ck(f"{tag}: home", bool(wait("START EXAM", 25)))
+    for name, change in CHANGES:
+        s("settings put global av_test 0"); stop(); s("logcat -b events -c"); launch(); wait("START EXAM", 90); change(True); time.sleep(9); n = made(); t = wait("START EXAM", 60); print("   ", name, "changed: window rebuilt", n, "time(s)", flush=True); ck(f"{name}: app still works after the change", bool(t))
+        h = log("STUB GET / "); tap("^START EXAM"); ck(f"{name}: refusal shows", bool(wait("emulator", 20))); tap("(?i)^ok$"); time.sleep(4); k = log("POST /exam/start"); a = tap("^START EXAM"); time.sleep(4); ck(f"{name}: after a refused exam the home page is there and works", bool(a) and log("POST /exam/start") > k and log("STUB GET / ") > h); wait("emulator", 15); tap("(?i)^ok$"); wait("START EXAM", 20)
+        s("settings put global av_test 1"); exam(name); change(False); time.sleep(6)
+    stop(); launch(); wait("START EXAM", 90); s("logcat -b events -c"); tap("^START EXAM"); time.sleep(4); accept(); time.sleep(2); s(f"wm density {dens - 40}"); time.sleep(3); shot("mid-exam-rebuild"); time.sleep(7); n = made(); t = wait("START EXAM", 60)
+    print("    in the middle of an exam: window rebuilt", n, "time(s)"); ck("rebuilt in the middle of an exam: back on the home page", bool(t)); ck("rebuilt in the middle of an exam: unlocked there", not pinned() and bars() and not secure(shot("mid-exam-home"))); exam("the exam after that"); s("wm density reset"); done()

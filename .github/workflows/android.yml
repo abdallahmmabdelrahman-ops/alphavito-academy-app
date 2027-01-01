@@ -150,14 +150,14 @@ jobs:
 
   lockapk:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { code: [new] } }
+    strategy: { fail-fast: false, matrix: { code: [new, old] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - if: matrix.code == 'nosecure'  # only to find the cause: the same build without the screenshot block
         run: sed -i 's/WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON/WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON/' src-tauri/gen/android/app/src/main/java/com/alphavito/academy/ExamLockPlugin.kt && ! grep -q 'LayoutParams.FLAG_SECURE or' src-tauri/gen/android/app/src/main/java/com/alphavito/academy/ExamLockPlugin.kt
       - if: matrix.code == 'old'  # the published 1.2.6 code, to tell new problems from old ones
-        run: git checkout c599b973dd70bfbe991319400bbe4306a9c2201f -- src-tauri/src src-tauri/gen/android/app/src/main/java
+        run: git checkout c599b973dd70bfbe991319400bbe4306a9c2201f -- src-tauri/src src-tauri/gen/android/app/src/main/java src-tauri/gen/android/app/src/main/AndroidManifest.xml
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: actions/setup-node@v4
@@ -191,7 +191,7 @@ jobs:
     needs: lockapk
     runs-on: ubuntu-latest
     env: { TURN: "${{ matrix.turn }}" }
-    strategy: { fail-fast: false, matrix: { api: [34], code: [new], copy: [refuse], gpu: [swiftshader_indirect], turn: [a, b, c, d, e, f], include: [{api: 36, code: new, copy: refuse, gpu: swiftshader_indirect, turn: a}, {api: 35, code: new, copy: refuse, gpu: swiftshader_indirect, turn: a}] } }
+    strategy: { fail-fast: false, matrix: { include: [{api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 34, code: old, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 36, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 36, code: old, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 29, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 35, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
