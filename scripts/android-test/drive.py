@@ -1,0 +1,75 @@
+"""TEST BRANCH ONLY. Drives the app in an emulator like a person: reads the screen, taps, checks. Pictures go to the log."""
+import base64, io, re, subprocess, sys, time, xml.etree.ElementTree as ET
+from PIL import Image
+PKG = "com.alphavito.academy"; bad = []
+def sh(*a, t=90): 
+    try: return subprocess.run(["adb", *a], capture_output=True, timeout=t).stdout
+    except subprocess.TimeoutExpired: return b""
+def s(c, t=90): return sh("shell", c, t=t).decode("utf-8", "replace")
+def nodes():
+    for _ in range(4):
+        s("rm -f /sdcard/w.xml; uiautomator dump /sdcard/w.xml"); x = s("cat /sdcard/w.xml")
+        try:
+            out = []
+            for n in ET.fromstring(x[x.index("<?xml"):]).iter("node"):
+                b = list(map(int, re.findall(r"-?\d+", n.get("bounds", "[0,0][0,0]")))); tx = (n.get("text") or n.get("content-desc") or "").strip()
+                if tx: out.append((tx, (b[0] + b[2]) // 2, (b[1] + b[3]) // 2, n.get("package")))
+            return out
+        except Exception: time.sleep(1.5)
+    return []
+def text(): return " | ".join(n[0] for n in nodes())
+def wait(rx, sec=60):
+    e = time.time() + sec; t = ""
+    while time.time() < e:
+        t = text()
+        if re.search(rx, t): return t
+        time.sleep(1)
+    print("   last screen:", t[:600]); return ""
+def tap(rx):
+    for n in nodes():
+        if re.search(rx, n[0]): s(f"input tap {n[1]} {n[2]}"); time.sleep(1.5); return n[0]
+    return ""
+def shot(name, w=360):
+    raw = sh("exec-out", "screencap", "-p"); 
+    try: im = Image.open(io.BytesIO(raw)).convert("RGB")
+    except Exception: print("PIC-NONE", name, len(raw), flush=True); return None
+    im2 = im.resize((w, im.height * w // im.width)); f = io.BytesIO(); im2.save(f, "JPEG", quality=70); b = base64.b64encode(f.getvalue()).decode()
+    print("PIC-BEGIN", name); [print("PIC", b[i:i + 2000]) for i in range(0, len(b), 2000)]; print("PIC-END", flush=True); return im
+def black(im):
+    if im is None: return True
+    w, h = im.size; c = im.crop((0, h // 8, w, h * 7 // 8)).resize((40, 60)); return max(max(p) for p in c.getdata()) < 12
+def ck(name, ok, note=""):
+    print("CHECK", "PASS" if ok else "FAIL", name, note, flush=True)
+    if not ok: bad.append(name)
+def pinned(): return "LOCK_TASK_MODE_PINNED" in s("dumpsys activity activities | grep -i mLockTaskModeState") or "mLockTaskModeState=PINNED" in s("dumpsys activity activities")
+def launch(): s(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1")
+def stop(): s(f"am force-stop {PKG}")
+def crashed(): return s("logcat -d -b crash | tail -40")
+def ver(): return (re.search(r"versionName=(\S+)", s(f"dumpsys package {PKG}")) or [0, "none"])[1]
+def done():
+    c = crashed(); ck("no crash", PKG not in c, c[-1500:] if PKG in c else ""); print("RESULT", "ALL PASS" if not bad else "FAILED: " + ", ".join(bad)); sys.exit(1 if bad else 0)
+s("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put secure immersive_mode_confirmations confirmed")
+if sys.argv[1] == "upgrade":  # old.apk = the published app, new.apk = the update, both signed for release; the live academy's public page
+    print(sh("install", "old.apk", t=300).decode()[-200:]); ck("published app installed", ver() == "1.2.6", ver()); launch(); wait("Sign in|تسجيل", 90); shot("old-open"); stop()
+    print(sh("install", "-r", "new.apk", t=300).decode()[-200:]); ck("update installs over it (same key)", ver() == "1.2.7", ver())
+    sh("logcat", "-b", "all", "-c"); launch(); [(shot(f"new-start{i}"), time.sleep(0.4)) for i in range(4)]
+    t = wait("Sign in", 90); ck("live academy opens in the updated app", bool(t), t[:200]); time.sleep(4); shot("new-academy"); stop()
+    s("cmd connectivity airplane-mode enable"); time.sleep(4); launch(); t = wait("Could not check", 90); ck("no internet: clear message and Try again", "Try again" in t and "تعذّر" in t, t[:400]); shot("new-offline")
+    s("cmd connectivity airplane-mode disable"); time.sleep(12); tap("^Try again"); t = wait("Sign in", 120); ck("Try again recovers when the internet is back", bool(t)); stop()
+    s("cmd uimode night yes"); launch(); wait("Sign in", 90); shot("new-dark"); s("cmd uimode night no")
+    s("input keyevent HOME"); s("input swipe 500 1800 500 400 200"); time.sleep(3); shot("icon", 480); done()
+if sys.argv[1] == "lock":  # test build against stub.py
+    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); sh("logcat", "-b", "all", "-c"); launch()
+    t = wait("START EXAM", 90); ck("opens: update check, security key, sign-in answer, home", bool(t), t[:200]); ck("home is not black in a screenshot", not black(shot("lock-home")))
+    for turn in (1, 2):
+        ck(f"exam {turn}: start", bool(tap("^START EXAM"))); time.sleep(4); t = text(); print("   after start:", t[:300]); shot(f"lock-pin{turn}"); g = tap("(?i)^(got it|ok|start|turn on|pin|yes)$"); print("   pin prompt answered with:", g or "(none)"); time.sleep(3)
+        t = wait("EXAM PAPER", 30); ck(f"exam {turn}: paper shows, no ERR_CACHE_MISS", bool(t) and "ERR_" not in t, t[:200]); ck(f"exam {turn}: app pinned", pinned()); ck(f"exam {turn}: screenshot is black", black(shot(f"lock-exam{turn}")))
+        ck(f"exam {turn}: status bar hidden", "EXAM PAPER" in text() and not re.search(r"mAnimatingStatusBar=true", "")); s("input keyevent BACK"); time.sleep(1.5); ck(f"exam {turn}: back button does nothing", "EXAM PAPER" in text())
+        s("input keyevent HOME"); time.sleep(1.5); ck(f"exam {turn}: home button does nothing while pinned", "EXAM PAPER" in text())
+        if turn == 2:
+            open("mark", "w").write("x"); print("STUB-MARK leaving now", flush=True); n0 = open("stub.log").read().count("appleave"); s("am task lock stop"); time.sleep(1); s("input keyevent HOME"); time.sleep(4)
+            ck("leaving the exam is reported", open("stub.log").read().count("appleave") > n0); launch(); time.sleep(4); print("   back in app:", text()[:200]); g = tap("(?i)^(got it|ok|start|turn on|pin|yes)$"); time.sleep(3); ck("coming back shows the paper again", "EXAM PAPER" in wait("EXAM PAPER", 20)); ck("coming back pins again", pinned())
+        tap("^HAND IN"); t = wait("RESULT PAGE", 30); ck(f"exam {turn}: hand in leads to the result", bool(t) and "ERR_" not in t, t[:200]); time.sleep(2); ck(f"exam {turn}: unpinned after hand in", not pinned()); ck(f"exam {turn}: screenshots work again", not black(shot(f"lock-result{turn}")))
+        tap("^BACK HOME"); ck(f"exam {turn}: home again", bool(wait("START EXAM", 30)))
+        if turn == 1: ck("no leave reported in a clean exam", "appleave" not in open("stub.log").read())
+    s("input keyevent BACK"); time.sleep(1); t = text(); ck("back after an exam shows no form error", "ERR_" not in t, t[:120]); print(open("stub.log").read()); done()
