@@ -122,7 +122,7 @@ jobs:
   upgrade:
     needs: apk
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { api: [30, 34] } }
+    strategy: { fail-fast: false, matrix: { api: [30, 33, 34, 35] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

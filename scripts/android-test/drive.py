@@ -50,6 +50,9 @@ def launch(): s(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1")
 def stop(): s(f"am force-stop {PKG}")
 def crashed(): return s("logcat -d -b crash | tail -40")
 def ver(): return (re.search(r"versionName=(\S+)", s(f"dumpsys package {PKG}")) or [0, "none"])[1]
+def why():  # what the phone's own web view says when the academy cannot be reached
+    for l in [x for x in s("logcat -d | grep -i -E 'chromium|cr_|net_error|CORS|Tauri/Console' | tail -25").splitlines()]: print("   LOG", l[:300])
+    print("   WEBVIEW", s("dumpsys webviewupdate | grep -i 'current webview package'").strip()); print("   PING", s("ping -c 1 academy.alphavito.com | head -2").strip()[:200])
 def done():
     c = crashed(); ck("no crash", PKG not in c, c[-1500:] if PKG in c else ""); print("RESULT", "ALL PASS" if not bad else "FAILED: " + ", ".join(bad)); sys.exit(1 if bad else 0)
 s("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put secure immersive_mode_confirmations confirmed")
@@ -57,7 +60,7 @@ if sys.argv[1] == "upgrade":  # old.apk = the published app, new.apk = the updat
     print(sh("install", "old.apk", t=300).decode()[-200:]); ck("published app installed", ver() == "1.2.6", ver()); launch(); wait("Sign in|تسجيل", 90); shot("old-open"); stop()
     print(sh("install", "-r", "new.apk", t=300).decode()[-200:]); ck("update installs over it (same key)", ver() == "1.2.7", ver())
     sh("logcat", "-b", "all", "-c"); launch(); [(shot(f"new-start{i}"), time.sleep(0.4)) for i in range(4)]
-    t = wait("Sign in", 90); ck("live academy opens in the updated app", bool(t), t[:200]); time.sleep(4); shot("new-academy"); stop()
+    t = wait("Sign in", 90); ck("live academy opens in the updated app", bool(t), t[:200]); (None if t else why()); time.sleep(4); shot("new-academy"); stop()
     s("cmd connectivity airplane-mode enable"); time.sleep(4); launch(); t = wait("Could not check", 90); ck("no internet: clear message and Try again", "Try again" in t and "تعذّر" in t, t[:400]); shot("new-offline")
     s("cmd connectivity airplane-mode disable"); time.sleep(12); tap("^Try again"); t = wait("Sign in", 120); ck("Try again recovers when the internet is back", bool(t)); stop()
     s("cmd uimode night yes"); launch(); wait("Sign in", 90); shot("new-dark"); s("cmd uimode night no")
