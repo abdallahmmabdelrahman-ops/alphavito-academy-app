@@ -267,6 +267,24 @@ if sys.argv[1] == "rebuild":  # Android builds a new window for the app while it
         h = log("STUB GET / "); d = press("BACK HOME", lambda: log("STUB GET / ") > h) and see("HOME PAGE", 20); ck(f"{tag}: home", bool(d)); ck(f"{tag}: one page only", bool(d) and d["n"] == 1, str(d and d["n"]))
     print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); dens = int(re.findall(r"(\d+)", s("wm density"))[-1]); turn = os.environ.get("TURN", "a")
     CHANGES = {"a": ("display size", lambda: s(f"wm density {dens - 40}")), "b": ("font size", lambda: s("settings put system font_scale 1.3")), "c": ("dark mode", lambda: s("cmd uimode night yes")), "d": ("language", lambda: s(f"cmd locale set-app-locales {PKG} --locales ar-EG"))}
+    if turn[0] == "x":  # whole exams on a freshly opened app: does it ever close during one, and why?
+        rec = open("all.log", "wb"); subprocess.Popen(["adb", "logcat", "-b", "all"], stdout=rec, stderr=subprocess.STDOUT); s("settings put global av_test 1"); good = total = 0
+        for n in range(12):
+            stop(); time.sleep(0 if turn.startswith("xq") else 4); launch()
+            if not see("HOME PAGE", 90): total += 1; where = "opening"; ok = False
+            else:
+                total += 1; where = "start"; ok = start() and bool(see("EXAM PAPER", 20)); time.sleep(2)
+                if ok: where = "pin"; accept(); time.sleep(3); ok = pinned() and dark(shot("x", 90))
+                if ok: where = "hand in"; b = log("POST /exam/submit"); ok = press("HAND IN", lambda: log("POST /exam/submit") > b) and bool(see("RESULT PAGE", 20))
+                if ok: where = "home"; h = log("STUB GET / "); time.sleep(2); ok = not pinned() and press("BACK HOME", lambda: log("STUB GET / ") > h) and bool(see("HOME PAGE", 20))
+            if ok: good += 1; continue
+            pid = s(f"pidof {PKG}").strip(); x = s(f"dumpsys activity exit-info {PKG} | head -40"); print("   CASE exam", n, "at", where, "| app", pid or "NO", "| phone up", s("uptime").strip(), flush=True); shot(f"case{n}")
+            m = re.search(r"#0:.*?timestamp=\S+ (\d\d:\d\d:\d\d).*?process=(\S+).*?reason=(.*?)status=(\S+).*?description=([^\n]*)", x, re.S); print("   EXIT", m and m.groups(), x.replace("\n", " ; ")[:900])
+            if m and not pid:
+                t0 = m[1]; L = open("all.log", errors="replace").read().splitlines(); k = [i for i, l in enumerate(L) if t0 in l]
+                keep = [l for l in (L[max(0, k[0] - 400):k[-1] + 60] if k else L[-300:]) if re.search(r"am_|wm_|Killing|died|alphavito|Zygote|lowmem|lmkd|signal|DEBUG|FATAL|watchdog", l, re.I) and not re.search(r"nativeloader|CoreBack|V WindowManager|ImeTracker", l)]
+                for l in keep[-110:]: print("   LOGCAT", l[6:240])
+        ck("every exam runs from start to result", good == total, f"{turn}: {good} of {total}"); done()
     if turn[0] == "r":  # refused and sent home, over and over, on a fresh app each time
         good = total = rebuilt = 0
         for n in range(10):
