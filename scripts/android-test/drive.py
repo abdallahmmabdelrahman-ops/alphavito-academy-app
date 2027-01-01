@@ -175,3 +175,34 @@ if sys.argv[1] == "student":  # what a student does, judged by what reaches the 
         if log("GET /result") == c: fails.append("result"); state("result", n)
         if p2: fails.append("pinned")
     ck("a student can start, sit and hand in every time", not fails, f"{N - len(fails)} of {N} fine; " + ", ".join(fails)); done()
+
+def cdp(js):  # asks the page itself, past the screen reader and the picture
+    import json, urllib.request, websocket
+    try:
+        pid = s(f"pidof {PKG}").strip(); subprocess.run(["adb", "forward", "tcp:9222", f"localabstract:webview_devtools_remote_{pid}"], capture_output=True)
+        pages = json.load(urllib.request.urlopen("http://127.0.0.1:9222/json", timeout=8)); w = websocket.create_connection(pages[0]["webSocketDebuggerUrl"], suppress_origin=True, timeout=8)
+        w.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": js, "awaitPromise": True, "returnByValue": True}}))
+        for _ in range(20):
+            m = json.loads(w.recv())
+            if m.get("id") == 1: w.close(); return f"{len(pages)} page(s) {[p['url'] for p in pages]} {json.dumps(m.get('result', {}).get('result', {}).get('value', m))[:600]}"
+    except Exception as e: return f"no answer: {type(e).__name__} {e}"[:200]
+WHAT = "(async()=>{const t=await Promise.race([new Promise(r=>requestAnimationFrame(()=>r('draws'))),new Promise(r=>setTimeout(()=>r('NOT drawing'),2500))]);return [location.href,document.readyState,document.visibilityState,document.hasFocus(),t,document.body.innerText.slice(0,60),innerWidth+'x'+innerHeight].join(' | ')})()"
+if sys.argv[1] == "refuse":  # the app refuses the exam (as it does in any emulator) and sends the student home, over and over
+    import os
+    log = lambda r: open("stub.log").read().count(r)
+    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); bad_n = total = 0; kinds = []
+    for n in range(7):
+        s(f"pm clear {PKG}"); launch()
+        if not wait("START EXAM", 90): shot(f"nohome{n}"); print("   no home page", cdp(WHAT)); continue
+        for m in range(4):
+            total += 1; sh("logcat", "-b", "all", "-c"); k = log("POST /exam/start"); h = log("STUB GET / "); tap("^START EXAM")
+            if "^START EXAM" in seen and log("POST /exam/start") == k: x, y = seen["^START EXAM"]; s(f"input tap {x} {y}"); time.sleep(2)
+            t = wait("emulator", 15); tap("(?i)^ok$"); time.sleep(3)
+            a = shot(f"r{n}_{m}"); k = log("POST /exam/start"); x, y = seen["^START EXAM"]; s(f"input tap {x} {y}"); time.sleep(3.5); alive = log("POST /exam/start") > k
+            if alive: wait("emulator", 15); tap("(?i)^ok$"); time.sleep(2); continue
+            bad_n += 1; pid = s(f"pidof {PKG}").strip(); print("   CASE launch", n, "round", m, "| refusal seen", bool(t), "| home asked", log("STUB GET / ") > h, "| app", pid or "NO", "| reader:", text()[:70], flush=True); kinds.append("frozen" if pid else "closed by Android")
+            print("   PAGE", cdp(WHAT), flush=True); print("   FOCUS", s("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").strip().replace("\n", " ; ")[:300])
+            print("   VIEWS", s(f"dumpsys activity {PKG} | grep -E 'RustWebView|ViewRoot:|mAppVisible|mStopped|mResumed|DecorView|Looper|Message|Dialog' | head -25").replace("\n", " ; ")[:1500])
+            for l in s("logcat -d -b all | grep -v -i -E 'nativeloader|BindAttrib|uiautomator|Aconfig|RustStdout'" + (f" | grep -E ' {pid} |am_|wm_|webview|chromium|sandbox|has died'" if pid else " | grep -E 'am_|has died|libc|DEBUG|lowmem'") + " | tail -70").splitlines(): print("   LOGCAT", l[6:250])
+            s("input keyevent HOME"); time.sleep(2); launch(); time.sleep(4); print("   after leaving and coming back | reader:", text()[:60], "|", cdp(WHAT), flush=True); shot(f"back{n}_{m}"); stop(); break
+    ck("after every refused exam the student is back on a working home page", bad_n == 0, f"{total - bad_n} of {total} fine {kinds}"); print("\n".join(x for x in open("stub.log").read().splitlines()[-40:])); done()
