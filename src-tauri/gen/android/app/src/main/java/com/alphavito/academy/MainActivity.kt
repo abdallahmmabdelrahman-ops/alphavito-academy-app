@@ -1,14 +1,18 @@
 package com.alphavito.academy
 
+import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
-    enableEdgeToEdge()
+    // White clock and battery icons: the strips behind Android's own bars show the window's black background
+    // (see themes.xml), the same black as the top of every academy page, in light and dark mode.
+    enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
     // Keep the academy clear of the status bar, the navigation bar, the camera cut-out and the
     // keyboard (Android draws apps under them). During an exam the bars are hidden, so it fills the screen.

@@ -2,51 +2,86 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Alphavito Academy</title>
 <style>
-  html, body { height: 100%; margin: 0; }
-  body { display: flex; align-items: center; justify-content: center; background: #16233f; color: #fff;
-         font-family: "Segoe UI", system-ui, sans-serif; }
-  .box { text-align: center; max-width: 520px; padding: 32px; }
-  .logo { width: 72px; height: 72px; border-radius: 18px; background: #c9a227; color: #16233f; font-weight: 800;
-          font-size: 30px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 18px; }
-  h1 { font-size: 24px; margin: 0 0 6px; }
-  .ar { direction: rtl; font-family: Tahoma, "Segoe UI", sans-serif; opacity: .85; margin: 0 0 18px; }
-  #status { font-size: 15px; color: #d4dceb; min-height: 22px; }
-  .spin { width: 28px; height: 28px; border: 3px solid rgba(255,255,255,.25); border-top-color: #c9a227; border-radius: 50%;
-          margin: 18px auto 0; animation: s 1s linear infinite; }
-  @keyframes s { to { transform: rotate(360deg); } }
-  button { margin-top: 18px; background: #c9a227; color: #16233f; border: 0; border-radius: 9px; padding: 10px 22px;
-           font: 700 15px "Segoe UI", sans-serif; cursor: pointer; display: none; }
-  .err { color: #ffd1d1; }
+  /* The academy's look ("The line", January 2027): black sign, white logo tile, orange and blue. */
+  @font-face { font-family: "Readex Pro"; font-weight: 160 700; font-display: swap; src: url(fonts/readex-pro-latin-wght-normal.woff2) format("woff2"); }
+  @font-face { font-family: "Readex Pro"; font-weight: 160 700; font-display: swap; src: url(fonts/readex-pro-arabic-wght-normal.woff2) format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
+  :root { --black: #1b1b1e; --ink: #f2f2f4; --soft: #b4b4bd; --rail: #55555e; --route: #4ba3e3; --orange: #ff4500; }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { min-height: 100%; margin: 0; }
+  body { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--black); color: var(--ink);
+         font-family: "Readex Pro", "Segoe UI", system-ui, sans-serif; line-height: 1.5; }
+  main { width: 100%; max-width: 480px; padding: 32px 24px; text-align: center; }
+  .logo { width: 112px; height: 84px; border-radius: 16px; background: #fff; display: flex; align-items: center; justify-content: center; margin: 0 auto 24px; }
+  .logo img { width: 80px; height: auto; display: block; }
+  h1 { font-size: 26px; font-weight: 600; line-height: 1.25; margin: 0; }
+  .ar { direction: rtl; }
+  .name { font-size: 19px; color: var(--soft); margin: 4px 0 0; }
+  /* The line: one stop for each step of opening the app. */
+  ol { list-style: none; display: flex; margin: 32px 0 24px; padding: 0; }
+  li { flex: 1; position: relative; height: 24px; }
+  li::before { content: ""; position: absolute; top: 9px; left: -50%; width: 100%; height: 6px; background: var(--rail); }
+  li:first-child::before { display: none; }
+  li::after { content: ""; position: absolute; top: 2px; left: calc(50% - 10px); width: 20px; height: 20px; border-radius: 50%; background: var(--black); border: 4px solid var(--rail); z-index: 1; }
+  li.done::before, li.now::before { background: var(--route); }
+  li.done::after { background: var(--route); border-color: var(--route); }
+  li.now::after { background: var(--orange); border-color: #fff; animation: here 1.2s ease-in-out infinite alternate; }
+  .stopped li.now::after { animation: none; }
+  @keyframes here { to { transform: scale(1.3); } }
+  @media (prefers-reduced-motion: reduce) { li.now::after { animation: none; } }
+  #status { min-height: 56px; }
+  #status p { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+  #status p.ar { margin-top: 4px; color: var(--soft); }
+  .stopped #status { text-align: start; border-inline-start: 4px solid var(--orange); padding-inline-start: 14px; }
+  .stopped #status p.ar { margin-top: 12px; color: var(--ink); }
+  button { display: none; width: 100%; min-height: 52px; margin-top: 24px; background: var(--orange); color: var(--black); border: 0; border-radius: 10px;
+           padding: 12px 20px; font: 600 17px "Readex Pro", "Segoe UI", sans-serif; cursor: pointer; }
+  .stopped button { display: block; }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  @media (max-height: 480px) { main { padding: 16px 24px; } .logo { margin-bottom: 12px; } ol { margin: 16px 0 12px; } }
 </style>
 </head>
 <body>
-<div class="box">
-  <div class="logo">AV</div>
+<main id="box">
+  <div class="logo"><img src="mark.png" alt=""></div>
   <h1>Alphavito Academy</h1>
-  <p class="ar">أكاديمية ألفافيتو</p>
-  <div id="status">Checking for updates…</div>
-  <div class="spin" id="spin"></div>
-  <button id="retry" type="button">Try again</button>
-</div>
+  <p class="ar name" lang="ar">أكاديمية ألفافيتو</p>
+  <ol id="line" aria-hidden="true"><li></li><li></li><li></li><li></li></ol>
+  <div id="status" role="status"></div>
+  <button id="retry" type="button">Try again · <span lang="ar">إعادة المحاولة</span></button>
+</main>
 <script>
   var SITE = "https://academy.alphavito.com";
-  function setStatus(t, isErr) {
-    var s = document.getElementById("status");
-    s.textContent = t;
-    s.className = isErr ? "err" : "";
+  // The same page opens on Windows, macOS and Android phones.
+  var PHONE = /Android/.test(navigator.userAgent || "");
+  function el(id) { return document.getElementById(id); }
+  // Messages come as "English / Arabic" (the app) or "English · Arabic" (the academy): each language gets its own line.
+  function setStatus(t) {
+    var m = /^([\s\S]*?)\s+[\/·]\s+([\u0600-\u06FF][\s\S]*)$/.exec(t = String(t)), box = el("status");
+    box.textContent = "";
+    [m ? m[1] : t, m ? m[2] : ""].forEach(function (x, i) {
+      if (!x) return;
+      var p = document.createElement("p");
+      p.textContent = x;
+      if (i) { p.className = "ar"; p.lang = "ar"; }
+      box.appendChild(p);
+    });
+  }
+  // Moves along the line: stops before n are done, n is where the app is now.
+  function step(n, t) {
+    [].forEach.call(el("line").children, function (li, i) { li.className = i < n ? "done" : i === n ? "now" : ""; });
+    setStatus(t);
   }
   function fail(msg) {
-    document.getElementById("spin").style.display = "none";
-    document.getElementById("retry").style.display = "inline-block";
-    setStatus(String(msg || "Something went wrong."), true);
+    el("box").className = "stopped";
+    setStatus(msg || "Something went wrong. Press Try again. / حدث خطأ. اضغط إعادة المحاولة.");
   }
   function start() {
     var core = window.__TAURI__.core;
-    document.getElementById("retry").style.display = "none";
-    document.getElementById("spin").style.display = "block";
-    setStatus("Checking for updates…");
+    el("box").className = "";
+    step(0, "Checking for updates… / جارٍ التحقق من وجود تحديثات…");
     // The app must be up to date before it opens the academy. A newer signed release is installed
     // first (the app then restarts into it). If the check cannot be made, the app stops here with
     // "Try again", so nobody can skip an update by blocking the connection.
@@ -55,34 +90,32 @@
       if (typeof e === "string" && e.indexOf("USER:") === 0) throw e.slice(5);
       throw "Could not check for app updates. Check your internet connection and press Try again. / تعذّر التحقق من وجود تحديث للتطبيق. تحقّق من اتصالك بالإنترنت ثم اضغط Try again.";
     }).then(function (installed) {
-      if (installed) { setStatus("Restarting with the new version…"); return new Promise(function () {}); }
-      setStatus("Identifying this computer…");
+      if (installed) { setStatus("Restarting with the new version… / جارٍ إعادة التشغيل بالإصدار الجديد…"); return new Promise(function () {}); }
+      step(1, PHONE ? "Checking this phone… / جارٍ التحقق من هذا الهاتف…" : "Checking this computer… / جارٍ التحقق من هذا الجهاز…");
       return core.invoke("hardware");
     }).then(function (id) {
-      setStatus("Connecting to the academy…");
       return fetch(SITE + "/app/challenge", { method: "POST", body: "{}", cache: "no-store" })
-        .catch(function () { throw "Cannot reach the academy. Check your internet connection and try again."; })
+        .catch(function () { throw "Cannot reach the academy. Check your internet connection and try again. / تعذّر الوصول إلى الأكاديمية. تحقّق من اتصالك بالإنترنت ثم أعد المحاولة."; })
         .then(function (r) { return r.json(); })
         .then(function (c) {
-          if (!c || typeof c.c !== "string") throw (c && c.error) || "The academy did not answer. Try again in a moment.";
-          setStatus("Checking this computer's security certificate…");
+          if (!c || typeof c.c !== "string") throw (c && c.error) || "The academy did not answer. Try again in a moment. / لم تستجب الأكاديمية. أعد المحاولة بعد قليل.";
           return core.invoke("device_proof", { chal: c.c, hw: id.hw }).then(function (p) {
             return { hw: id.hw, ver: id.ver, chal: c.c, pub: p.pub, sig: p.sig, store: p.store };
           });
         });
     }).then(function (body) {
-      setStatus("Signing in to the academy…");
+      step(2, "Connecting to the academy… / جارٍ الاتصال بالأكاديمية…");
       return fetch(SITE + "/app/hello", { method: "POST", body: JSON.stringify(body), cache: "no-store" })
-        .catch(function () { throw "Cannot reach the academy. Check your internet connection and try again."; });
+        .catch(function () { throw "Cannot reach the academy. Check your internet connection and try again. / تعذّر الوصول إلى الأكاديمية. تحقّق من اتصالك بالإنترنت ثم أعد المحاولة."; });
     }).then(function (r) {
-      return r.json().catch(function () { throw "The academy sent an unexpected answer. Try again in a moment."; });
+      return r.json().catch(function () { throw "The academy sent an unexpected answer. Try again in a moment. / أرسلت الأكاديمية ردًا غير متوقع. أعد المحاولة بعد قليل."; });
     }).then(function (j) {
-      if (!j || typeof j.start !== "string" || j.start.indexOf(SITE + "/app/start?") !== 0) throw (j && j.error) || "The academy did not accept this app. Try again later.";
-      setStatus("Opening the academy…");
+      if (!j || typeof j.start !== "string" || j.start.indexOf(SITE + "/app/start?") !== 0) throw (j && j.error) || "The academy did not accept this app. Try again later. / لم تقبل الأكاديمية هذا التطبيق. أعد المحاولة لاحقًا.";
+      step(3, "Opening the academy… / جارٍ فتح الأكاديمية…");
       window.location.replace(j.start);
     }).catch(fail);
   }
-  document.getElementById("retry").addEventListener("click", start);
+  el("retry").addEventListener("click", start);
   start();
 </script>
 </body>
