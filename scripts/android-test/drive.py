@@ -65,6 +65,8 @@ def why():  # what the phone's own web view says when the academy cannot be reac
     for u in ("https://academy.alphavito.com/", "https://example.com/", "https://www.cloudflare.com/"):  # the same web engine, outside the app
         s(f"am start -n com.android.chrome/com.google.android.apps.chrome.Main -a android.intent.action.VIEW -d {u}"); time.sleep(15); print("   CHROME", u, text()[:300]); shot("chrome-" + u.split("/")[2].split(".")[-2])
     print("   WEBVIEW", s("dumpsys webviewupdate | grep -i 'current webview package'").strip())
+def trace(tag):  # everything Android wrote about the app going away
+    for l in s("logcat -d -b all | grep -E 'F DEBUG|F libc|RustStdout|panick|JNI DETECTED|AndroidRuntime|has died|Killing|am_kill|am_proc_died|am_crash|onRenderProcessGone|crash_dump|tombstone|chromium|lowmemory' | grep -v nativeloader | tail -160").splitlines(): print("   TRACE", tag, l[6:330])
 def done():
     c = crashed(); ck("no crash", PKG not in c)
     if PKG in c:
@@ -88,12 +90,12 @@ if sys.argv[1] == "lock":  # test build against stub.py
     ck("status bar shows on the home page", bars())
     tap("^START EXAM"); t = wait("emulator", 20); shot("lock-refused"); ck("exam refused in an emulator, in both languages", "cannot be taken in an emulator" in t and "محاكي" in t, t[:200]); tap("(?i)^ok$"); ck("refusal leads back home", bool(wait("START EXAM", 20)) and not pinned()); time.sleep(2); ck("status bar back after a refusal", bars())
     p0 = s(f"pidof {PKG}").strip(); n = 0  # the same walk again and again, looking for a crash
-    for n in range(10):
+    for n in range(25):
         if not tap("^START EXAM") or not wait("emulator", 20): break
         tap("(?i)^ok$")
         if not wait("START EXAM", 20): break
-    p1 = s(f"pidof {PKG}").strip(); ck("ten more rounds in and out of the exam page, same process", n == 9 and p0 == p1 and p0 != "", f"rounds {n + 1}, {p0} {p1}")
-    if p0 != p1: launch(); wait("START EXAM", 60)
+    p1 = s(f"pidof {PKG}").strip(); ck("25 more rounds in and out of the exam page, same process", n == 24 and p0 == p1 and p0 != "", f"rounds {n + 1}, {p0} {p1}")
+    if p0 != p1: trace("rounds"); launch(); wait("START EXAM", 60)
     s("settings put global av_test 1")  # from here the test build lets this emulator sit the exam
     for turn in (1, 2):
         ck(f"exam {turn}: start", bool(tap("^START EXAM"))); time.sleep(4); t = text(); print("   after start:", t[:300]); shot(f"lock-pin{turn}"); g = accept(); print("   pin prompt answered with:", g or "(none)"); time.sleep(3)

@@ -120,6 +120,7 @@ jobs:
           retention-days: 30
 
   upgrade:
+    if: false  # for now: only looking for the crash
     needs: apk
     runs-on: ubuntu-latest
     strategy: { fail-fast: false, matrix: { api: [30, 33, 34, 35] } }
@@ -165,6 +166,8 @@ jobs:
       - name: Build against the stand-in academy
         run: |
           python3 scripts/android-test/patch_lock_test.py
+          sed -i 's/^strip = true/strip = false/' src-tauri/Cargo.toml
+          sed -i 's/^android {/android {\n    packaging { jniLibs.keepDebugSymbols.add("**\/*.so") }/' src-tauri/gen/android/app/build.gradle.kts
           sed -i -E '0,/^version = ".*"$/s//version = "9.9.9"/' src-tauri/Cargo.toml
           sed -i 's/"version": "1.0.0"/"version": "9.9.9"/' src-tauri/tauri.conf.json
           python3 -m pip install --quiet --break-system-packages pillow
@@ -184,7 +187,7 @@ jobs:
   lock:
     needs: lockapk
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { api: [29, 34], code: [new, old] } }
+    strategy: { fail-fast: false, matrix: { api: [34], code: [new, old], copy: [1, 2] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -207,6 +210,7 @@ jobs:
             (python3 scripts/android-test/stub.py > stub.log 2>&1 &) ; sleep 2 ; python3 scripts/android-test/drive.py lock
 
   desktop:
+    if: false  # for now: only looking for the crash
     runs-on: ${{ matrix.os }}
     strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest], mode: [live, exam], exclude: [{ os: macos-latest, mode: exam }] } }
     defaults: { run: { shell: bash } }
