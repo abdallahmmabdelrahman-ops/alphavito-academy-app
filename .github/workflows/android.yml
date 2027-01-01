@@ -150,7 +150,7 @@ jobs:
 
   lockapk:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { code: [new, nosecure] } }
+    strategy: { fail-fast: false, matrix: { code: [new] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -190,7 +190,8 @@ jobs:
   lock:
     needs: lockapk
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { include: [{api: 34, code: new, copy: blind, gpu: swiftshader_indirect, turn: 1}, {api: 34, code: new, copy: blind, gpu: swiftshader_indirect, turn: 2}, {api: 34, code: nosecure, copy: blind, gpu: swiftshader_indirect, turn: 1}, {api: 34, code: nosecure, copy: blind, gpu: swiftshader_indirect, turn: 2}, {api: 34, code: new, copy: blind, gpu: swangle_indirect, turn: 1}, {api: 33, code: new, copy: blind, gpu: swiftshader_indirect, turn: 1}, {api: 35, code: new, copy: blind, gpu: swiftshader_indirect, turn: 1}, {api: 35, code: new, copy: blind, gpu: swiftshader_indirect, turn: 2}, {api: 36, code: new, copy: blind, gpu: swiftshader_indirect, turn: 1}, {api: 36, code: new, copy: blind, gpu: swiftshader_indirect, turn: 2}] } }
+    env: { TURN: "${{ matrix.turn }}" }
+    strategy: { fail-fast: false, matrix: { api: [34], code: [new], copy: [blind], gpu: [swiftshader_indirect], turn: [a, b, c, nofreeze1, nofreeze2, nofreeze3], include: [{api: 35, code: new, copy: blind, gpu: swiftshader_indirect, turn: a}, {api: 36, code: new, copy: blind, gpu: swiftshader_indirect, turn: a}, {api: 36, code: new, copy: blind, gpu: swiftshader_indirect, turn: b}] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

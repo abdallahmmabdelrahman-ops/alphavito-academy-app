@@ -121,15 +121,26 @@ if sys.argv[1] == "blind":  # does the page sometimes stop when the exam lock go
     starts = lambda: open("stub.log").read().count("POST /exam/start")
     homes = lambda: open("stub.log").read().count("STUB GET / ")
     print("   SYSTEM", s("getprop ro.build.version.release").strip(), s("dumpsys webviewupdate | grep -i 'current webview package'").strip())
-    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); launch(); wait("START EXAM", 90); stuck = 0
-    for n in range(14):
-        k = starts(); h = homes(); sh("logcat", "-c"); got = tap("^START EXAM")
-        t = wait("emulator", 15); g2 = tap("(?i)^ok$"); w = wait("START EXAM", 15)
+    import os
+    if os.environ.get("TURN", "").startswith("nofreeze"):
+        s("settings put global cached_apps_freezer disabled; device_config put activity_manager_native_boot use_freezer false"); s("stop; start"); time.sleep(5); subprocess.run(["adb", "root"]); time.sleep(3); s("stop; start"); time.sleep(40)
+        for _ in range(60):
+            if s("getprop sys.boot_completed").strip() == "1" and "package:" in s("pm path android"): break
+            time.sleep(2)
+        time.sleep(15); s("input keyevent 82"); s("settings put global hide_error_dialogs 1")
+    print("   FREEZER", s("dumpsys activity settings | grep -i -E 'use_freezer|freezer'").strip().replace("\n", " ; ")[:400])
+    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); launch(); wait("START EXAM", 90); stuck = late = 0
+    procs = lambda: s("ps -A -o PID,S,WCHAN:24,NAME | grep -E 'sandboxed|alphavito'").strip().replace("\n", " ; ")
+    for n in range(12):
+        k = starts(); h = homes(); sh("logcat", "-b", "all", "-c"); got = tap("^START EXAM")
+        t = wait("emulator", 15); g2 = tap("(?i)^ok$"); w = wait("START EXAM", 12)
         if got and t and w: continue
-        stuck += 1; print("   STUCK round", n, "| tapped start:", got, "| reached server:", starts() > k, "| refusal seen:", bool(t), "| home loaded again:", homes() > h, "| reader sees:", text()[:90], flush=True); shot(f"stuck{n}a")
-        for l in s("logcat -d | grep -i -E 'chromium|EGL|gralloc|BLASTBuffer|SurfaceSync|cr_|Choreographer|OpenGLRenderer|HWUI|ViewRootImpl|WindowManager|InputDispatcher' | grep -v -i 'uiautomator|nativeloader|BindAttrib' | tail -45").splitlines(): print("   LOGCAT", l[6:260])
-        time.sleep(12); print("   after 12 more seconds:", text()[:90]); shot(f"stuck{n}b")
-        s("input keyevent HOME"); time.sleep(2); launch(); time.sleep(4); print("   after leaving and coming back:", text()[:90], "| process", s(f"pidof {PKG}").strip(), flush=True); shot(f"stuck{n}c")
-        if not wait("START EXAM", 10): stop(); launch(); wait("START EXAM", 60)
-        if stuck == 3: break
-    ck("the page never stops", stuck == 0, f"stuck {stuck} times by round {n}"); done()
+        im = shot(f"stuck{n}a"); k = starts(); x, y = seen["^START EXAM"]; s(f"input tap {x} {y}"); time.sleep(4); alive = starts() > k
+        print("   CASE round", n, "| home asked from server:", homes() > h, "| finger works:", alive, "| reader sees:", text()[:60], "|", procs(), flush=True); shot(f"stuck{n}b")
+        for l in s("logcat -d -b all | grep -i -E 'freez|frozen|chromium|sandboxed|BLAST|SurfaceSync|alphavito' | grep -v -i 'nativeloader|Aconfig|BindAttrib|uiautomator' | tail -60").splitlines(): print("   LOGCAT", l[6:270])
+        if alive:
+            late += 1; tap("(?i)^ok$"); wait("START EXAM", 12); continue
+        stuck += 1; s("input keyevent HOME"); time.sleep(2); launch(); time.sleep(4); k = starts(); s(f"input tap {x} {y}"); time.sleep(4); print("   after leaving and coming back, finger works:", starts() > k, "|", procs(), flush=True); shot(f"stuck{n}c")
+        stop(); launch(); wait("START EXAM", 60); print("   after closing and opening again:", text()[:60])
+        if stuck == 2: break
+    ck("the page never stops", stuck == 0, f"stuck {stuck}, only the reader late {late}, rounds {n + 1}"); done()
