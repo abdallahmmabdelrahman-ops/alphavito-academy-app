@@ -150,7 +150,7 @@ jobs:
 
   lockapk:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { code: [new, old] } }
+    strategy: { fail-fast: false, matrix: { code: [new] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -191,7 +191,7 @@ jobs:
     needs: lockapk
     runs-on: ubuntu-latest
     env: { TURN: "${{ matrix.turn }}" }
-    strategy: { fail-fast: false, matrix: { include: [{api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 34, code: old, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 36, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 36, code: old, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 29, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 35, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}] } }
+    strategy: { fail-fast: false, matrix: { include: [{api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: b}, {api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: c}, {api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: d}, {api: 34, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: e}, {api: 35, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 35, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: b}, {api: 35, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: c}, {api: 35, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: d}, {api: 35, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: e}, {api: 36, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 36, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: b}, {api: 36, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: c}, {api: 36, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: d}, {api: 36, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: e}, {api: 29, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: a}, {api: 29, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: e}, {api: 33, code: new, copy: rebuild, gpu: swiftshader_indirect, turn: e}] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

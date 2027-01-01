@@ -1,5 +1,5 @@
 """TEST BRANCH ONLY. Drives the app in an emulator like a person: reads the screen, taps, checks. Pictures go to the log."""
-import base64, io, re, subprocess, sys, time, xml.etree.ElementTree as ET
+import os, base64, io, re, subprocess, sys, time, xml.etree.ElementTree as ET
 from PIL import Image
 PKG = "com.alphavito.academy"; bad = []
 def sh(*a, t=90): 
@@ -208,19 +208,55 @@ if sys.argv[1] == "refuse":  # the app refuses the exam (as it does in any emula
     ck("after every refused exam the student is back on a working home page", bad_n == 0, f"{total - bad_n} of {total} fine {kinds}"); print("\n".join(x for x in open("stub.log").read().splitlines()[-40:])); done()
 
 if sys.argv[1] == "rebuild":  # Android builds a new window for the app while it runs: does everything follow?
+    # The page is asked itself (the screen reader loses pages on newer Androids); the buttons are pressed by finger.
+    import json
     log = lambda r: open("stub.log").read().count(r)
     made = lambda: len(re.findall(r"wm_relaunch\w*activity: \[[^\n]*alphavito", s("logcat -d -b events")))
-    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); dens = int(re.findall(r"(\d+)", s("wm density"))[-1])
-    CHANGES = [("display size", lambda on: s(f"wm density {dens - 40 if on else dens}")), ("font size", lambda on: s(f"settings put system font_scale {'1.15' if on else '1.0'}")),
-        ("dark mode", lambda on: s(f"cmd uimode night {'yes' if on else 'no'}")), ("language", lambda on: s("am broadcast -a com.android.intent.action.SET_LOCALE --es com.android.intent.extra.LOCALE " + ("ar_EG" if on else "en_US") + " com.android.customlocale2 >/dev/null; " + f"cmd locale set-app-locales {PKG} --locales {'ar-EG' if on else 'en-US'}"))]
+    showing = lambda: all(x == "true" for x in re.findall(r"type=statusBars[^\n]*?[vV]isible=(\w+)", s("dumpsys window"))) if "type=statusBars" in s("dumpsys window") else bars()  # one entry always says true: the phone's own
+    def dark(im):  # black, apart from Android's own "App pinned" note near the bottom
+        if im is None: return True
+        w, h = im.size; return max(max(p) for p in im.crop((0, h // 8, w, h * 3 // 4)).resize((40, 60)).getdata()) < 12
+    ASK = "JSON.stringify((()=>{const b=[...document.querySelectorAll('button')].map(e=>{const r=e.getBoundingClientRect();return [e.innerText,(r.left+r.width/2)*devicePixelRatio,(r.top+r.height/2)*devicePixelRatio]});return {t:document.body.innerText,b,y:screenY*devicePixelRatio,v:document.visibilityState,h:innerHeight*devicePixelRatio}})())"
+    def page():
+        a = cdp(ASK); m = re.match(r"(\d+) page\(s\) (\[.*?\]) (\".*\")$", a, re.S)
+        try: d = json.loads(json.loads(m[3])); d["n"] = int(m[1]); return d
+        except Exception: return {"t": "", "b": [], "y": 0, "n": 0, "v": a[:200]}
+    def see(rx, sec=40):
+        e = time.time() + sec; d = {}
+        while time.time() < e:
+            d = page()
+            if re.search(rx, d["t"]) and d["v"] == "visible": return d
+            time.sleep(1)
+        print("   last page:", d, "| reader:", text()[:80], flush=True); return None
+    def press(label, then):  # a finger on the button, until then() is true
+        for k in range(4):
+            d = page(); hit = [b for b in d["b"] if b[0] == label]
+            if hit:
+                y = hit[0][2] + (d["y"] if k % 2 == 0 and d["y"] > 0 else [0, 90, 60, 130][k]); s(f"input tap {int(hit[0][1])} {int(y)}")
+                for _ in range(5):
+                    time.sleep(1)
+                    if then(): return True
+        print("   could not press", label, d, flush=True); return False
+    def start(): k = log("POST /exam/start"); return press("START EXAM", lambda: log("POST /exam/start") > k)
     def exam(tag):  # a whole exam, with every part of the lock checked
-        k, b = log("POST /exam/start"), log("POST /exam/submit"); leaves = log("appleave"); g0 = tap("^START EXAM"); time.sleep(4); ck(f"{tag}: exam starts", log("POST /exam/start") > k, g0); g = accept(); time.sleep(2)
-        ck(f"{tag}: pinned", pinned(), g); ck(f"{tag}: screenshot blocked", secure(shot(tag.replace(" ", "-")))); ck(f"{tag}: status bar hidden", not bars()); s("input keyevent BACK"); time.sleep(1.5); ck(f"{tag}: back button does nothing", "EXAM PAPER" in wait("EXAM PAPER", 10)); ck(f"{tag}: no leave reported", log("appleave") == leaves)
-        tap("^HAND IN"); ck(f"{tag}: handed in", bool(wait("RESULT PAGE", 25)) and log("POST /exam/submit") > b); time.sleep(2); ck(f"{tag}: unlocked afterwards", not pinned() and bars() and not secure(shot(tag.replace(" ", "-") + "-after")))
-        tap("^BACK HOME"); ck(f"{tag}: home", bool(wait("START EXAM", 25)))
-    for name, change in CHANGES:
-        s("settings put global av_test 0"); stop(); s("logcat -b events -c"); launch(); wait("START EXAM", 90); change(True); time.sleep(9); n = made(); t = wait("START EXAM", 60); print("   ", name, "changed: window rebuilt", n, "time(s)", flush=True); ck(f"{name}: app still works after the change", bool(t))
-        h = log("STUB GET / "); tap("^START EXAM"); ck(f"{name}: refusal shows", bool(wait("emulator", 20))); tap("(?i)^ok$"); time.sleep(4); k = log("POST /exam/start"); a = tap("^START EXAM"); time.sleep(4); ck(f"{name}: after a refused exam the home page is there and works", bool(a) and log("POST /exam/start") > k and log("STUB GET / ") > h); wait("emulator", 15); tap("(?i)^ok$"); wait("START EXAM", 20)
-        s("settings put global av_test 1"); exam(name); change(False); time.sleep(6)
-    stop(); launch(); wait("START EXAM", 90); s("logcat -b events -c"); tap("^START EXAM"); time.sleep(4); accept(); time.sleep(2); s(f"wm density {dens - 40}"); time.sleep(3); shot("mid-exam-rebuild"); time.sleep(7); n = made(); t = wait("START EXAM", 60)
-    print("    in the middle of an exam: window rebuilt", n, "time(s)"); ck("rebuilt in the middle of an exam: back on the home page", bool(t)); ck("rebuilt in the middle of an exam: unlocked there", not pinned() and bars() and not secure(shot("mid-exam-home"))); exam("the exam after that"); s("wm density reset"); done()
+        f = tag.replace(" ", "-"); leaves = log("appleave"); ck(f"{tag}: exam starts", start() and bool(see("EXAM PAPER", 20))); time.sleep(2); g = accept(); time.sleep(4)
+        ck(f"{tag}: pinned", pinned(), g); ck(f"{tag}: screenshot blocked", dark(shot(f))); ck(f"{tag}: status bar hidden", not showing()); s("input keyevent BACK"); time.sleep(2); ck(f"{tag}: back button does nothing", bool(see("EXAM PAPER", 8)) and pinned()); ck(f"{tag}: no leave reported", log("appleave") == leaves)
+        b = log("POST /exam/submit"); ck(f"{tag}: handed in", press("HAND IN", lambda: log("POST /exam/submit") > b) and bool(see("RESULT PAGE", 20))); time.sleep(3); ck(f"{tag}: unlocked afterwards", not pinned() and showing() and not dark(shot(f + "-after")))
+        h = log("STUB GET / "); d = press("BACK HOME", lambda: log("STUB GET / ") > h) and see("HOME PAGE", 20); ck(f"{tag}: home", bool(d)); ck(f"{tag}: one page only", bool(d) and d["n"] == 1, str(d and d["n"]))
+    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); dens = int(re.findall(r"(\d+)", s("wm density"))[-1]); turn = os.environ.get("TURN", "a")
+    CHANGES = {"a": ("display size", lambda: s(f"wm density {dens - 40}")), "b": ("font size", lambda: s("settings put system font_scale 1.3")), "c": ("dark mode", lambda: s("cmd uimode night yes")), "d": ("language", lambda: s(f"cmd locale set-app-locales {PKG} --locales ar-EG"))}
+    for rnd in range(2):
+        s("settings put global av_test 0; wm density reset; settings put system font_scale 1.0; cmd uimode night no; " + f"cmd locale set-app-locales {PKG} --locales en-US"); time.sleep(4); stop(); s("logcat -b events -c"); launch(); see("HOME PAGE", 90)
+        if turn in CHANGES:
+            name, change = CHANGES[turn]; name += f" {rnd + 1}"; change(); time.sleep(10); d = see("HOME PAGE", 60); print("   ", name, "changed: window rebuilt", made(), "time(s)", flush=True); ck(f"{name}: app still works after the change", bool(d)); ck(f"{name}: one page only after the change", bool(d) and d["n"] == 1, str(d and d["n"]))
+            for m in range(3):  # refused, sent home, again
+                h = log("STUB GET / "); a = start(); r = wait("emulator", 20); tap("(?i)^ok$"); time.sleep(1)
+                if text() and "emulator" in text(): s("input keyevent KEYCODE_TAB; input keyevent KEYCODE_ENTER")
+                ck(f"{name}: refusal {m + 1}, then back home", a and bool(r) and bool(see("HOME PAGE", 20)) and log("STUB GET / ") > h)
+            s("settings put global av_test 1"); exam(name)
+        else:  # in the middle of an exam
+            name = f"middle of an exam {rnd + 1}"; s("settings put global av_test 1"); start(); see("EXAM PAPER", 20); time.sleep(2); accept(); time.sleep(3); s(f"wm density {dens - 40}"); frames = []
+            for q in range(5): frames.append((q, shot(f"mid{rnd}_{q}"), page()["t"][:12], pinned())); time.sleep(0.5)
+            ck(f"{name}: paper never in a screenshot", not any(t.startswith("EXAM") and not dark(im) for _, im, t, _ in frames), str([(t, dark(im), x) for _, im, t, x in frames])); d = see("HOME PAGE", 60); time.sleep(3); print("   ", name, "window rebuilt", made(), "time(s)")
+            ck(f"{name}: back on the home page, one page", bool(d) and d["n"] == 1); ck(f"{name}: unlocked there", not pinned() and showing() and not dark(shot(f"mid-home{rnd}"))); exam(name + ", next exam")
+    done()
