@@ -117,14 +117,19 @@ if sys.argv[1] == "back":  # leaving the app with Android's back button from the
         launch(); wait("START EXAM", 60); s("input keyevent BACK"); time.sleep(4); print("   round", n, "after back:", text()[:80], "| process", s(f"pidof {PKG}").strip() or "gone", flush=True)
     done()
 
-if sys.argv[1] == "blind":  # when the screen reader loses the page after an exam page, does the page itself still answer a finger?
+if sys.argv[1] == "blind":  # does the page sometimes stop when the exam lock goes on or off, and what wakes it?
     starts = lambda: open("stub.log").read().count("POST /exam/start")
-    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); launch(); wait("START EXAM", 90); lost = 0; ok = True
+    homes = lambda: open("stub.log").read().count("STUB GET / ")
+    print("   SYSTEM", s("getprop ro.build.version.release").strip(), s("dumpsys webviewupdate | grep -i 'current webview package'").strip())
+    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); launch(); wait("START EXAM", 90); stuck = 0
     for n in range(14):
-        k = starts()
-        if not tap("^START EXAM"):
-            lost += 1; x, y = seen["^START EXAM"]; s(f"input tap {x} {y}"); time.sleep(3); a = starts() > k; ok = ok and a; print("   round", n, "screen reader lost the page; finger on the button works:", a, flush=True); shot(f"blind{n}")
-        t = wait("emulator", 20)
-        if not tap("(?i)^ok$"): print("   round", n, "no OK seen", t[:80]); s("input keyevent BACK"); shot(f"nook{n}")
-        time.sleep(3)
-    ck("the page always answers a finger", ok, f"reader lost it {lost} times, {starts()} exam starts in 14 rounds"); done()
+        k = starts(); h = homes(); sh("logcat", "-c"); got = tap("^START EXAM")
+        t = wait("emulator", 15); g2 = tap("(?i)^ok$"); w = wait("START EXAM", 15)
+        if got and t and w: continue
+        stuck += 1; print("   STUCK round", n, "| tapped start:", got, "| reached server:", starts() > k, "| refusal seen:", bool(t), "| home loaded again:", homes() > h, "| reader sees:", text()[:90], flush=True); shot(f"stuck{n}a")
+        for l in s("logcat -d | grep -i -E 'chromium|EGL|gralloc|BLASTBuffer|SurfaceSync|cr_|Choreographer|OpenGLRenderer|HWUI|ViewRootImpl|WindowManager|InputDispatcher' | grep -v -i 'uiautomator|nativeloader|BindAttrib' | tail -45").splitlines(): print("   LOGCAT", l[6:260])
+        time.sleep(12); print("   after 12 more seconds:", text()[:90]); shot(f"stuck{n}b")
+        s("input keyevent HOME"); time.sleep(2); launch(); time.sleep(4); print("   after leaving and coming back:", text()[:90], "| process", s(f"pidof {PKG}").strip(), flush=True); shot(f"stuck{n}c")
+        if not wait("START EXAM", 10): stop(); launch(); wait("START EXAM", 60)
+        if stuck == 3: break
+    ck("the page never stops", stuck == 0, f"stuck {stuck} times by round {n}"); done()

@@ -150,10 +150,12 @@ jobs:
 
   lockapk:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { code: [new, old] } }
+    strategy: { fail-fast: false, matrix: { code: [new, nosecure] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
+      - if: matrix.code == 'nosecure'  # only to find the cause: the same build without the screenshot block
+        run: sed -i 's/WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON/WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON/' src-tauri/gen/android/app/src/main/java/com/alphavito/academy/ExamLockPlugin.kt && ! grep -q 'LayoutParams.FLAG_SECURE or' src-tauri/gen/android/app/src/main/java/com/alphavito/academy/ExamLockPlugin.kt
       - if: matrix.code == 'old'  # the published 1.2.6 code, to tell new problems from old ones
         run: git checkout c599b973dd70bfbe991319400bbe4306a9c2201f -- src-tauri/src src-tauri/gen/android/app/src/main/java
       - uses: actions/setup-java@v4
@@ -188,7 +190,7 @@ jobs:
   lock:
     needs: lockapk
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { api: [34], code: [new, old], copy: [blind], turn: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { include: [{api: 34, code: new, copy: blind, gpu: swiftshader_indirect, turn: 1}, {api: 34, code: new, copy: blind, gpu: swiftshader_indirect, turn: 2}, {api: 34, code: nosecure, copy: blind, gpu: swiftshader_indirect, turn: 1}, {api: 34, code: nosecure, copy: blind, gpu: swiftshader_indirect, turn: 2}, {api: 34, code: new, copy: blind, gpu: swangle_indirect, turn: 1}, {api: 33, code: new, copy: blind, gpu: swiftshader_indirect, turn: 1}, {api: 35, code: new, copy: blind, gpu: swiftshader_indirect, turn: 1}, {api: 35, code: new, copy: blind, gpu: swiftshader_indirect, turn: 2}, {api: 36, code: new, copy: blind, gpu: swiftshader_indirect, turn: 1}, {api: 36, code: new, copy: blind, gpu: swiftshader_indirect, turn: 2}] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -206,7 +208,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_5
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim
           script: |
             (python3 scripts/android-test/stub.py > stub.log 2>&1 &) ; sleep 2 ; python3 scripts/android-test/drive.py ${{ matrix.copy }}
 
