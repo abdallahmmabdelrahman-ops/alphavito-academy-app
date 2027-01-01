@@ -72,6 +72,7 @@ def done():
         for l in s("logcat -d | grep -i -E 'RustStdout|panick|JNI DETECTED|AndroidRuntime'").splitlines()[-25:]: print("   RUST", l[6:300])
     print("RESULT", "ALL PASS" if not bad else "FAILED: " + ", ".join(bad)); sys.exit(1 if bad else 0)
 s("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put secure immersive_mode_confirmations confirmed")
+s("settings put global hide_error_dialogs 1")  # no "Pixel Launcher is not responding" over the app
 if sys.argv[1] == "upgrade":  # old.apk = the published app, new.apk = the update, both signed for release; the live academy's public page
     print(sh("install", "old.apk", t=300).decode()[-200:]); ck("published app installed", ver() == "1.2.6", ver()); launch(); wait("Sign in|تسجيل", 90); shot("old-open"); stop()
     print(sh("install", "-r", "new.apk", t=300).decode()[-200:]); ck("update installs over it (same key)", ver() == "1.2.7", ver())
