@@ -39,7 +39,8 @@ def black(im):
     w, h = im.size; c = im.crop((0, h // 8, w, h * 7 // 8)).resize((40, 60)); return max(max(p) for p in c.getdata()) < 12
 def secure(im): return im is None or black(im)  # some Android versions refuse the picture instead of blackening it
 def bars():  # is the status bar showing?
-    d = s("dumpsys window windows; dumpsys window insets 2>/dev/null"); m = re.findall(r"(?:InsetsSource[^\n]*(?:type=statusBars|ITYPE_STATUS_BAR)[^\n]*?(?:visible|mVisible)=(\w+))", d)
+    d = s("dumpsys window"); m = re.findall(r"[^\n]*(?:type=statusBars|ITYPE_STATUS_BAR)[^\n]*?[vV]isible=(\w+)[^\n]*", d)
+    print("   bars:", m[:8])
     if m: return "true" in m
     i = d.find("StatusBar}"); return "isOnScreen=true" in d[i:i + 6000] or "isVisible=true" in d[i:i + 6000]
 def ck(name, ok, note=""):
@@ -83,6 +84,13 @@ if sys.argv[1] == "lock":  # test build against stub.py
     t = wait("START EXAM", 90); ck("opens: update check, security key, sign-in answer, home", bool(t), t[:200]); ck("home is not black in a screenshot", not (black(shot("lock-home") or Image.new("RGB", (400, 800)))))
     ck("status bar shows on the home page", bars())
     tap("^START EXAM"); t = wait("emulator", 20); shot("lock-refused"); ck("exam refused in an emulator, in both languages", "cannot be taken in an emulator" in t and "محاكي" in t, t[:200]); tap("(?i)^ok$"); ck("refusal leads back home", bool(wait("START EXAM", 20)) and not pinned()); time.sleep(2); ck("status bar back after a refusal", bars())
+    p0 = s(f"pidof {PKG}").strip(); n = 0  # the same walk again and again, looking for a crash
+    for n in range(10):
+        if not tap("^START EXAM") or not wait("emulator", 20): break
+        tap("(?i)^ok$")
+        if not wait("START EXAM", 20): break
+    p1 = s(f"pidof {PKG}").strip(); ck("ten more rounds in and out of the exam page, same process", n == 9 and p0 == p1 and p0 != "", f"rounds {n + 1}, {p0} {p1}")
+    if p0 != p1: launch(); wait("START EXAM", 60)
     s("settings put global av_test 1")  # from here the test build lets this emulator sit the exam
     for turn in (1, 2):
         ck(f"exam {turn}: start", bool(tap("^START EXAM"))); time.sleep(4); t = text(); print("   after start:", t[:300]); shot(f"lock-pin{turn}"); g = accept(); print("   pin prompt answered with:", g or "(none)"); time.sleep(3)
