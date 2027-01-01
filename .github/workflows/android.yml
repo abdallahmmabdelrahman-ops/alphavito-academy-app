@@ -232,7 +232,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ] && [ "${{ matrix.mode }}" = live ]; then npx tauri build --debug --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'; ls -la src-tauri/target/debug/bundle/nsis; else npx tauri build --debug --no-bundle --config '{"bundle":{"createUpdaterArtifacts":false}}'; fi
       - name: Open it and look
         run: |
-          exe="$(ls src-tauri/target/debug/alphavito-academy.exe src-tauri/target/debug/alphavito-academy 2>/dev/null | head -1)"
+          exe="$(ls src-tauri/target/debug/alphavito-academy.exe src-tauri/target/debug/alphavito-academy 2>/dev/null | head -1 || true)"
           if [ "${{ matrix.mode }}" = exam ]; then AUTO=1 HOST=127.0.0.1 python scripts/android-test/stub.py > stub.log 2>&1 & sleep 3; fi
           "$exe" > app.log 2>&1 &
           for i in 1 2 3 4; do sleep 2; python scripts/android-test/shot.py "${{ matrix.os }}-${{ matrix.mode }}-start$i" 700; done
