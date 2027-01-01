@@ -207,6 +207,22 @@ if sys.argv[1] == "refuse":  # the app refuses the exam (as it does in any emula
             s("input keyevent HOME"); time.sleep(2); launch(); time.sleep(4); print("   after leaving and coming back | reader:", text()[:60], "|", cdp(WHAT), flush=True); shot(f"back{n}_{m}"); stop(); break
     ck("after every refused exam the student is back on a working home page", bad_n == 0, f"{total - bad_n} of {total} fine {kinds}"); print("\n".join(x for x in open("stub.log").read().splitlines()[-40:])); done()
 
+if sys.argv[1] == "starts":  # the app is opened over and over: does it ever close by itself, and what does Android say about it?
+    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); how = os.environ.get("TURN", "clear"); gone = []; log = lambda r: open("stub.log").read().count(r); launch(); time.sleep(40)
+    for n in range(40):
+        if how == "clear": s(f"pm clear {PKG}")
+        elif how == "stop": stop()
+        elif how == "back": s("input keyevent BACK"); time.sleep(1.5)
+        elif how == "swipe": s(f"am stack list | grep -o 'taskId=[0-9]*: {PKG}' | head -1 | grep -o '[0-9]*' | head -1 | xargs -r am stack remove"); time.sleep(0.5)
+        sh("logcat", "-b", "all", "-c"); h = log("STUB GET / "); launch(); e = time.time() + 25
+        while time.time() < e and log("STUB GET / ") == h: time.sleep(1)
+        time.sleep(1.5); pid = s(f"pidof {PKG}").strip()
+        if pid and log("STUB GET / ") > h: continue
+        gone.append(n); print("   CASE", how, n, "| app", pid or "NO", "| home asked", log("STUB GET / ") > h, flush=True)
+        print("   EXIT", s(f"dumpsys activity exit-info {PKG} | head -24").replace("\n", " ; ")[:1600])
+        for l in s("logcat -d -b all | grep -E 'am_|wm_(destroy|finish|task|create|on_)|Killing|has died|RustStdout|signal|Fatal|" + PKG + "' | grep -v -E 'WindowManagerShell|CoreBack|V WindowManager' | head -90").splitlines(): print("   LOGCAT", l[6:260])
+        if not pid: launch(); time.sleep(8)
+    ck("the app stays open every time it is opened", not gone, f"{how}: {40 - len(gone)} of 40"); done()
 if sys.argv[1] == "rebuild":  # Android builds a new window for the app while it runs: does everything follow?
     # The page is asked itself (the screen reader loses pages on newer Androids); the buttons are pressed by finger.
     import json
