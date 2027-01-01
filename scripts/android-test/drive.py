@@ -57,13 +57,17 @@ def accept():  # Android's own "pin this app?" question sits in its own window, 
     return "not found"
 def launch(): s(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1")
 def stop(): s(f"am force-stop {PKG}")
-def crashed(): return s("logcat -d -b crash | tail -40")
+def crashed(): return s("logcat -d -b crash | tail -400")
 def ver(): return (re.search(r"versionName=(\S+)", s(f"dumpsys package {PKG}")) or [0, "none"])[1]
 def why():  # what the phone's own web view says when the academy cannot be reached
     for l in [x for x in s("logcat -d | grep -i -E 'chromium|cr_|net_error|CORS|Tauri/Console' | tail -25").splitlines()]: print("   LOG", l[:300])
     print("   WEBVIEW", s("dumpsys webviewupdate | grep -i 'current webview package'").strip()); print("   PING", s("ping -c 1 academy.alphavito.com | head -2").strip()[:200])
 def done():
-    c = crashed(); ck("no crash", PKG not in c, c[-1500:] if PKG in c else ""); print("RESULT", "ALL PASS" if not bad else "FAILED: " + ", ".join(bad)); sys.exit(1 if bad else 0)
+    c = crashed(); ck("no crash", PKG not in c)
+    if PKG in c:
+        for l in s("logcat -d -b crash | grep -E 'signal|Abort|Cmdline|#|Exception|at com|Caused|panick'").splitlines()[:110]: print("   CRASH", l[6:300])
+        for l in s("logcat -d | grep -i -E 'RustStdout|panick|JNI DETECTED|AndroidRuntime'").splitlines()[-25:]: print("   RUST", l[6:300])
+    print("RESULT", "ALL PASS" if not bad else "FAILED: " + ", ".join(bad)); sys.exit(1 if bad else 0)
 s("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put secure immersive_mode_confirmations confirmed")
 if sys.argv[1] == "upgrade":  # old.apk = the published app, new.apk = the update, both signed for release; the live academy's public page
     print(sh("install", "old.apk", t=300).decode()[-200:]); ck("published app installed", ver() == "1.2.6", ver()); launch(); wait("Sign in|تسجيل", 90); shot("old-open"); stop()
