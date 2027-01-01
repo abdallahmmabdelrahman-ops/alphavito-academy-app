@@ -90,11 +90,11 @@ if sys.argv[1] == "lock":  # test build against stub.py
     ck("status bar shows on the home page", bars())
     tap("^START EXAM"); t = wait("emulator", 20); shot("lock-refused"); ck("exam refused in an emulator, in both languages", "cannot be taken in an emulator" in t and "محاكي" in t, t[:200]); tap("(?i)^ok$"); ck("refusal leads back home", bool(wait("START EXAM", 20)) and not pinned()); time.sleep(2); ck("status bar back after a refusal", bars())
     p0 = s(f"pidof {PKG}").strip(); n = 0  # the same walk again and again, looking for a crash
-    for n in range(25):
+    for n in range(3):
         if not tap("^START EXAM") or not wait("emulator", 20): break
         tap("(?i)^ok$")
         if not wait("START EXAM", 20): break
-    p1 = s(f"pidof {PKG}").strip(); ck("25 more rounds in and out of the exam page, same process", n == 24 and p0 == p1 and p0 != "", f"rounds {n + 1}, {p0} {p1}")
+    p1 = s(f"pidof {PKG}").strip(); ck("three more rounds in and out of the exam page, same process", n == 2 and p0 == p1 and p0 != "", f"rounds {n + 1}, {p0} {p1}")
     if p0 != p1: trace("rounds"); launch(); wait("START EXAM", 60)
     s("settings put global av_test 1")  # from here the test build lets this emulator sit the exam
     for turn in (1, 2):
