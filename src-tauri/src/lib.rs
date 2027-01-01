@@ -1093,9 +1093,9 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 if let Some(main) = handle.get_webview_window(w.label()) {
                     // Back to the usual white behind web pages: a page that sets no colour of its own has black text.
                     #[cfg(not(target_os = "macos"))]
-                    if !matches!(payload.url().host_str(), Some("tauri.localhost") | Some("localhost"))
-                        && !OPENED.swap(true, Ordering::SeqCst)
-                    {
+                    if matches!(payload.url().host_str(), Some("tauri.localhost") | Some("localhost")) {
+                        OPENED.store(false, Ordering::SeqCst);
+                    } else if !OPENED.swap(true, Ordering::SeqCst) {
                         let _ = main.set_background_color(Some(Color(255, 255, 255, 255)));
                     }
                     // On Android the lock (and its "pin this app" step) starts on the exam paper itself, never on a

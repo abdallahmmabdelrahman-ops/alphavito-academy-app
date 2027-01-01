@@ -3,6 +3,7 @@ package com.alphavito.academy
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -24,5 +25,11 @@ class MainActivity : TauriActivity() {
       v.setPadding(b.left, b.top, b.right, b.bottom)
       insets
     }
+  }
+
+  // Android can rebuild this window while the app runs; the exam lock must follow to the new one.
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    ExamLockPlugin.onPageView(this, webView)
   }
 }
