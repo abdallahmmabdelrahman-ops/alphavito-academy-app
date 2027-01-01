@@ -61,8 +61,10 @@ def stop(): s(f"am force-stop {PKG}")
 def crashed(): return s("logcat -d -b crash | tail -400")
 def ver(): return (re.search(r"versionName=(\S+)", s(f"dumpsys package {PKG}")) or [0, "none"])[1]
 def why():  # what the phone's own web view says when the academy cannot be reached
-    for l in [x for x in s("logcat -d | grep -i -E 'chromium|cr_|net_error|CORS|Tauri/Console' | tail -25").splitlines()]: print("   LOG", l[:300])
-    print("   WEBVIEW", s("dumpsys webviewupdate | grep -i 'current webview package'").strip()); print("   PING", s("ping -c 1 academy.alphavito.com | head -2").strip()[:200])
+    s("am set-debug-app --persistent com.android.chrome; echo 'chrome --disable-fre --no-first-run --no-default-browser-check' > /data/local/tmp/chrome-command-line")
+    for u in ("https://academy.alphavito.com/", "https://example.com/", "https://www.cloudflare.com/"):  # the same web engine, outside the app
+        s(f"am start -n com.android.chrome/com.google.android.apps.chrome.Main -a android.intent.action.VIEW -d {u}"); time.sleep(15); print("   CHROME", u, text()[:300]); shot("chrome-" + u.split("/")[2].split(".")[-2])
+    print("   WEBVIEW", s("dumpsys webviewupdate | grep -i 'current webview package'").strip())
 def done():
     c = crashed(); ck("no crash", PKG not in c)
     if PKG in c:
