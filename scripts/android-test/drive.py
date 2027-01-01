@@ -230,6 +230,7 @@ if sys.argv[1] == "rebuild":  # Android builds a new window for the app while it
         print("   last page:", d, "| reader:", text()[:80], flush=True); return None
     def press(label, then):  # a finger on the button, until then() is true
         for k in range(4):
+            if k and "isn't responding" in text(): print("   the test phone's own home screen hangs: closing its message", flush=True); tap("^(Wait|Close app)")
             d = page(); hit = [b for b in d["b"] if b[0] == label]
             if hit:
                 y = hit[0][2] + (d["y"] if k % 2 == 0 and d["y"] > 0 else [0, 90, 60, 130][k]); s(f"input tap {int(hit[0][1])} {int(y)}")
@@ -245,6 +246,17 @@ if sys.argv[1] == "rebuild":  # Android builds a new window for the app while it
         h = log("STUB GET / "); d = press("BACK HOME", lambda: log("STUB GET / ") > h) and see("HOME PAGE", 20); ck(f"{tag}: home", bool(d)); ck(f"{tag}: one page only", bool(d) and d["n"] == 1, str(d and d["n"]))
     print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); dens = int(re.findall(r"(\d+)", s("wm density"))[-1]); turn = os.environ.get("TURN", "a")
     CHANGES = {"a": ("display size", lambda: s(f"wm density {dens - 40}")), "b": ("font size", lambda: s("settings put system font_scale 1.3")), "c": ("dark mode", lambda: s("cmd uimode night yes")), "d": ("language", lambda: s(f"cmd locale set-app-locales {PKG} --locales ar-EG"))}
+    if turn[0] == "r":  # refused and sent home, over and over, on a fresh app each time
+        good = total = rebuilt = 0
+        for n in range(10):
+            s(f"settings put global av_test 0; pm clear {PKG}"); s("logcat -b events -c"); launch()
+            if not see("HOME PAGE", 90): total += 1; shot(f"nohome{n}"); continue
+            for m in range(4):
+                total += 1; h = log("STUB GET / "); a = start(); r = wait("emulator", 20); tap("(?i)^ok$"); time.sleep(1); d = see("HOME PAGE", 15)
+                if a and r and d and d["n"] == 1 and log("STUB GET / ") > h: good += 1
+                else: print("   CASE launch", n, "round", m, "| pressed", a, "| refusal", bool(r), "| page", d, "| home asked", log("STUB GET / ") > h, "| app", s(f"pidof {PKG}").strip() or "NO", "| rebuilt", made(), flush=True); shot(f"r{n}_{m}"); break
+            rebuilt += made()
+        ck("after every refused exam the student is back on a working home page", good == total and total >= 40, f"{good} of {total} fine; Android rebuilt the window by itself {rebuilt} time(s)"); done()
     for rnd in range(2):
         s("settings put global av_test 0; wm density reset; settings put system font_scale 1.0; cmd uimode night no; " + f"cmd locale set-app-locales {PKG} --locales en-US"); time.sleep(4); stop(); s("logcat -b events -c"); launch(); see("HOME PAGE", 90)
         if turn in CHANGES:
