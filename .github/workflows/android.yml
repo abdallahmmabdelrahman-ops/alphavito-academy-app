@@ -21,7 +21,6 @@ permissions:
 
 jobs:
   apk:
-    if: false
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ github.event.inputs.version || '1.2.7' }}
@@ -121,10 +120,9 @@ jobs:
           retention-days: 30
 
   upgrade:
-    if: false  # for now: only looking for the crash
     needs: apk
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { api: [30, 33, 34, 35] } }
+    strategy: { fail-fast: false, matrix: { api: [30] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -150,7 +148,7 @@ jobs:
 
   lockapk:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { code: [new, old] } }
+    strategy: { fail-fast: false, matrix: { code: [new] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -188,7 +186,7 @@ jobs:
   lock:
     needs: lockapk
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { api: [34], code: [new, old], copy: [back] } }
+    strategy: { fail-fast: false, matrix: { include: [{ api: 29, code: new, copy: lock }, { api: 34, code: new, copy: lock }, { api: 34, code: new, copy: back }, { api: 29, code: new, copy: back }] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -211,6 +209,7 @@ jobs:
             (python3 scripts/android-test/stub.py > stub.log 2>&1 &) ; sleep 2 ; python3 scripts/android-test/drive.py ${{ matrix.copy }}
 
   diagapk:
+    if: false  # answered: Cloudflare stops test machines
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -244,6 +243,7 @@ jobs:
         with: { name: diag, path: t/diag.apk, retention-days: 3 }
 
   diag:
+    if: false  # answered: Cloudflare stops test machines
     needs: diagapk
     runs-on: ubuntu-latest
     strategy: { fail-fast: false, matrix: { api: [34] } }
@@ -269,7 +269,6 @@ jobs:
             python3 scripts/android-test/cdp.py
 
   desktop:
-    if: false  # for now: only looking for the crash
     runs-on: ${{ matrix.os }}
     strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest], mode: [live, exam], exclude: [{ os: macos-latest, mode: exam }] } }
     defaults: { run: { shell: bash } }

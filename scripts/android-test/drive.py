@@ -42,7 +42,7 @@ def bars():  # is the status bar showing?
     d = s("dumpsys window"); m = re.findall(r"[^\n]*(?:type=statusBars|ITYPE_STATUS_BAR)[^\n]*?[vV]isible=(\w+)[^\n]*", d)
     print("   bars:", m[:8])
     if m: return "true" in m
-    i = d.find("StatusBar}"); return "isOnScreen=true" in d[i:i + 6000] or "isVisible=true" in d[i:i + 6000]
+    d = s("dumpsys window windows"); i = d.find("StatusBar}"); return "isOnScreen=true" in d[i:i + 6000] or "isVisible=true" in d[i:i + 6000]
 def ck(name, ok, note=""):
     print("CHECK", "PASS" if ok else "FAIL", name, note, flush=True)
     if not ok: bad.append(name)
