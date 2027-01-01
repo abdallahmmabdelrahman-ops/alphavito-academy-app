@@ -221,6 +221,11 @@ if sys.argv[1] == "starts":  # the app is opened over and over: does it ever clo
         gone.append(n); print("   CASE", how, n, "| app", pid or "NO", "| home asked", log("STUB GET / ") > h, flush=True)
         print("   EXIT", s(f"dumpsys activity exit-info {PKG} | head -24").replace("\n", " ; ")[:1600])
         for l in s("logcat -d -b all | grep -E 'am_|wm_(destroy|finish|task|create|on_)|Killing|has died|RustStdout|signal|Fatal|" + PKG + "' | grep -v -E 'WindowManagerShell|CoreBack|V WindowManager' | head -90").splitlines(): print("   LOGCAT", l[6:260])
+        if pid:  # open but stuck: what is each part of it waiting for?
+            shot(f"stuck{n}"); sh("root"); time.sleep(3); b = s(f"debuggerd -b {pid}", t=60); print("   THREADS", len(b.split(" sysTid=")) - 1)
+            for t in b.split("\n\n"):
+                if re.search(r'"(main|lphavito|.*alphavito.*|Chrom.*|.*tokio.*|RenderThread|Thread-\d+|binder.*)"', t[:300]) or "libapp" in t or "alphavito" in t: print("   STACK", t.strip().replace("\n", " ; ")[:2600], flush=True)
+            time.sleep(45); print("   still stuck 45 s later:", log("STUB GET / ") == h, flush=True)
         if not pid: launch(); time.sleep(8)
     ck("the app stays open every time it is opened", not gone, f"{how}: {40 - len(gone)} of 40"); done()
 if sys.argv[1] == "rebuild":  # Android builds a new window for the app while it runs: does everything follow?
