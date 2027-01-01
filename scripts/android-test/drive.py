@@ -46,6 +46,15 @@ def ck(name, ok, note=""):
     print("CHECK", "PASS" if ok else "FAIL", name, note, flush=True)
     if not ok: bad.append(name)
 def pinned(): return "LOCK_TASK_MODE_PINNED" in s("dumpsys activity activities | grep -i mLockTaskModeState") or "mLockTaskModeState=PINNED" in s("dumpsys activity activities")
+def accept():  # Android's own "pin this app?" question sits in its own window, which the screen reader above cannot see
+    d = s("dumpsys window windows"); print("   pin question on screen:", bool(re.search(r"ScreenPinning", d)))
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", s("wm size"))[-1])
+    for x in (0.84, 0.76, 0.9):
+        for y in range(int(h * 0.955), int(h * 0.62), -int(h * 0.018)):
+            if pinned(): print("   accepted at", x, round(y / h, 3)); return "accepted"
+            s(f"input tap {int(w * x)} {y}"); time.sleep(0.25)
+            if not re.search(r"ScreenPinning", s("dumpsys window windows")): time.sleep(1); return "accepted" if pinned() else "closed without pinning"
+    return "not found"
 def launch(): s(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1")
 def stop(): s(f"am force-stop {PKG}")
 def crashed(): return s("logcat -d -b crash | tail -40")
@@ -72,13 +81,13 @@ if sys.argv[1] == "lock":  # test build against stub.py
     tap("^START EXAM"); t = wait("emulator", 20); shot("lock-refused"); ck("exam refused in an emulator, in both languages", "cannot be taken in an emulator" in t and "محاكي" in t, t[:200]); tap("(?i)^ok$"); ck("refusal leads back home", bool(wait("START EXAM", 20)) and not pinned()); time.sleep(2); ck("status bar back after a refusal", bars())
     s("settings put global av_test 1")  # from here the test build lets this emulator sit the exam
     for turn in (1, 2):
-        ck(f"exam {turn}: start", bool(tap("^START EXAM"))); time.sleep(4); t = text(); print("   after start:", t[:300]); shot(f"lock-pin{turn}"); g = tap("(?i)^(got it|ok|start|turn on|pin|yes)$"); print("   pin prompt answered with:", g or "(none)"); time.sleep(3)
+        ck(f"exam {turn}: start", bool(tap("^START EXAM"))); time.sleep(4); t = text(); print("   after start:", t[:300]); shot(f"lock-pin{turn}"); g = accept(); print("   pin prompt answered with:", g or "(none)"); time.sleep(3)
         t = wait("EXAM PAPER", 30); ck(f"exam {turn}: paper shows, no ERR_CACHE_MISS", bool(t) and "ERR_" not in t, t[:200]); ck(f"exam {turn}: app pinned", pinned()); ck(f"exam {turn}: screenshot is black", secure(shot(f"lock-exam{turn}")))
         ck(f"exam {turn}: status bar hidden", not bars()); s("input keyevent BACK"); time.sleep(1.5); ck(f"exam {turn}: back button does nothing", "EXAM PAPER" in text())
         s("input keyevent HOME"); time.sleep(1.5); ck(f"exam {turn}: home button does nothing while pinned", "EXAM PAPER" in text())
         if turn == 2:
             open("mark", "w").write("x"); print("STUB-MARK leaving now", flush=True); n0 = open("stub.log").read().count("appleave"); s("am task lock stop"); time.sleep(1); s("input keyevent HOME"); time.sleep(4)
-            ck("leaving the exam is reported", open("stub.log").read().count("appleave") > n0); launch(); time.sleep(4); print("   back in app:", text()[:200]); g = tap("(?i)^(got it|ok|start|turn on|pin|yes)$"); time.sleep(3); ck("coming back shows the paper again", "EXAM PAPER" in wait("EXAM PAPER", 20)); ck("coming back pins again", pinned())
+            ck("leaving the exam is reported", open("stub.log").read().count("appleave") > n0); launch(); time.sleep(4); print("   back in app:", text()[:200]); g = accept(); time.sleep(3); ck("coming back shows the paper again", "EXAM PAPER" in wait("EXAM PAPER", 20)); ck("coming back pins again", pinned())
         tap("^HAND IN"); t = wait("RESULT PAGE", 30); ck(f"exam {turn}: hand in leads to the result", bool(t) and "ERR_" not in t, t[:200]); time.sleep(2); ck(f"exam {turn}: unpinned after hand in", not pinned()); ck(f"exam {turn}: status bar back after hand in", bars()); ck(f"exam {turn}: screenshots work again", not black(shot(f"lock-result{turn}") or Image.new("RGB", (400, 800))))
         tap("^BACK HOME"); ck(f"exam {turn}: home again", bool(wait("START EXAM", 30)))
         if turn == 1: ck("no leave reported in a clean exam", "appleave" not in open("stub.log").read())
