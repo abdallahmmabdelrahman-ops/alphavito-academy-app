@@ -41,6 +41,8 @@ mod android;
 
 use sha2::{Digest, Sha256};
 use tauri::webview::PageLoadEvent;
+#[cfg(not(target_os = "macos"))]
+use tauri::window::Color;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 #[cfg(desktop)]
 use tauri_plugin_updater::UpdaterExt;
@@ -59,6 +61,9 @@ const ALLOWED_HOSTS: &[&str] = &[
 ];
 
 static IN_EXAM: AtomicBool = AtomicBool::new(false);
+/// True once the academy itself is on screen, after the app's own opening page.
+#[cfg(not(target_os = "macos"))]
+static OPENED: AtomicBool = AtomicBool::new(false);
 /// True while the app's own exam-start message is on screen (it takes focus from the exam window).
 static DIALOG: AtomicBool = AtomicBool::new(false);
 
@@ -1069,6 +1074,9 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .inner_size(1280.0, 800.0)
         .min_inner_size(900.0, 600.0)
         .maximized(true);
+    // The opening page is black, so the empty window before it is black too, not a white flash.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.background_color(Color(0x1b, 0x1b, 0x1e, 255));
     let w = builder
         .user_agent(&user_agent())
         .initialization_script(LOCKDOWN_JS)
@@ -1083,6 +1091,13 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .on_page_load(move |w, payload| {
             if payload.event() == PageLoadEvent::Finished {
                 if let Some(main) = handle.get_webview_window(w.label()) {
+                    // Back to the usual white behind web pages: a page that sets no colour of its own has black text.
+                    #[cfg(not(target_os = "macos"))]
+                    if !matches!(payload.url().host_str(), Some("tauri.localhost") | Some("localhost"))
+                        && !OPENED.swap(true, Ordering::SeqCst)
+                    {
+                        let _ = main.set_background_color(Some(Color(255, 255, 255, 255)));
+                    }
                     // On Android the lock (and its "pin this app" step) starts on the exam paper itself, never on a
                     // page that answers a form such as /exam/start: pinning can make Android load the page again,
                     // and it cannot show a form's answer twice (net::ERR_CACHE_MISS).
