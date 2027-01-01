@@ -150,7 +150,7 @@ jobs:
 
   lockapk:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { code: [new] } }
+    strategy: { fail-fast: false, matrix: { code: [new, old] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -191,7 +191,7 @@ jobs:
     needs: lockapk
     runs-on: ubuntu-latest
     env: { TURN: "${{ matrix.turn }}" }
-    strategy: { fail-fast: false, matrix: { api: [34], code: [new], copy: [blind], gpu: [swiftshader_indirect], turn: [a, b, c, nofreeze1, nofreeze2, nofreeze3], include: [{api: 35, code: new, copy: blind, gpu: swiftshader_indirect, turn: a}, {api: 36, code: new, copy: blind, gpu: swiftshader_indirect, turn: a}, {api: 36, code: new, copy: blind, gpu: swiftshader_indirect, turn: b}] } }
+    strategy: { fail-fast: false, matrix: { api: [34], code: [new, old], copy: [student], gpu: [swiftshader_indirect], turn: [a, b, calm1, calm2], include: [{api: 36, code: new, copy: student, gpu: swiftshader_indirect, turn: calm1}, {api: 35, code: new, copy: student, gpu: swiftshader_indirect, turn: calm1}] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

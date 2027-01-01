@@ -144,3 +144,34 @@ if sys.argv[1] == "blind":  # does the page sometimes stop when the exam lock go
         stop(); launch(); wait("START EXAM", 60); print("   after closing and opening again:", text()[:60])
         if stuck == 2: break
     ck("the page never stops", stuck == 0, f"stuck {stuck}, only the reader late {late}, rounds {n + 1}"); done()
+
+if sys.argv[1] == "student":  # what a student does, judged by what reaches the academy, not by the screen reader
+    import os
+    log = lambda r: open("stub.log").read().count(r)
+    settle = 150 if os.environ.get("TURN", "").startswith("calm") else 0
+    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); s("settings put global av_test 1"); time.sleep(settle); fails = []; gone = 0
+    def press(rx):  # by sight if the reader has it, otherwise where it was before
+        for _ in range(8):
+            if tap(rx): return "read"
+            time.sleep(1)
+        if rx not in seen: return "never seen"
+        x, y = seen[rx]; s(f"input tap {x} {y}"); return "blind"
+    def state(tag, n):
+        pid = s(f"pidof {PKG}").strip(); print("   CASE", tag, "attempt", n, "| app running:", pid or "NO", "| reader:", text()[:60], "| top:", s("dumpsys window | grep -E 'mCurrentFocus'").strip()[:150], flush=True)
+        print("   PROCS", s("for p in $(pgrep -f 'sandboxed|alphavito'); do echo $p $(cat /proc/$p/oom_score_adj) $(cat /sys/fs/cgroup/uid_*/pid_$p/cgroup.freeze 2>/dev/null) $(tr '\\0' ' ' < /proc/$p/cmdline | cut -c1-70); done").strip().replace("\n", " ; ")[:700])
+        for l in s("logcat -d -b all | grep -i -E 'am_kill|am_proc_died|has died|frozen|unfroz|renderer|libc    :|F DEBUG|AndroidRuntime: (FATAL|Process)|alphavito' | grep -v -i 'nativeloader|BindAttrib|uiautomator' | tail -25").splitlines(): print("   LOGCAT", l[6:260])
+        shot(f"{tag}{n}"); return pid
+    N = 7
+    for n in range(N):
+        sh("logcat", "-b", "all", "-c"); stop(); launch(); wait("START EXAM", 90); a = log("POST /exam/start"); b = log("POST /exam/submit"); c = log("GET /result")
+        how1 = press("^START EXAM"); time.sleep(3)
+        if log("POST /exam/start") == a: fails.append("start"); state("start", n); continue
+        time.sleep(3); g = accept(); time.sleep(3); how2 = press("^HAND IN"); time.sleep(4)
+        if log("POST /exam/submit") == b:
+            time.sleep(8); press("^HAND IN"); time.sleep(4)  # as a student would: press again
+            second = log("POST /exam/submit") > b; pid = state("handin", n); print("   second press worked:", second)
+            if not second: fails.append("hand in" if pid else "app closed by Android"); continue
+        time.sleep(2); how3 = press("^BACK HOME"); time.sleep(4); p2 = pinned(); print("   attempt", n, "| start", how1, "| pin", g, "| hand in", how2, "| home", how3, "| result asked:", log("GET /result") > c, "| still pinned:", p2, flush=True)
+        if log("GET /result") == c: fails.append("result"); state("result", n)
+        if p2: fails.append("pinned")
+    ck("a student can start, sit and hand in every time", not fails, f"{N - len(fails)} of {N} fine; " + ", ".join(fails)); done()
