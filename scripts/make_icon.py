@@ -28,7 +28,7 @@ white = Image.new("RGBA", (SIZE, SIZE), (255, 255, 255, 255))
 white.putalpha(tile.resize((SIZE, SIZE), Image.LANCZOS))
 
 placed(760, white).save("app-icon.png")
-fg = placed(520)
+fg = placed(480)
 fg.save("app-icon-fg.png")
 black = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 255))
 black.putalpha(fg.getchannel("A"))

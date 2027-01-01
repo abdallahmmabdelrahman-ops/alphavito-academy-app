@@ -1155,6 +1155,15 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running Alphavito Academy")
         .run(|_app, _event| {
+            // Leaving with Android's back button: end at once. An ordinary exit also unloads the phone's graphics
+            // library while the web view is still using it, and Android then reports that the app crashed.
+            #[cfg(target_os = "android")]
+            if let tauri::RunEvent::Exit = _event {
+                extern "C" {
+                    fn _exit(code: i32) -> !;
+                }
+                unsafe { _exit(0) }
+            }
             // Command-Q (or Quit in the Dock menu) during an exam on macOS.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::ExitRequested { api, .. } = _event {
