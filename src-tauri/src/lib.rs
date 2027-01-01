@@ -520,7 +520,7 @@ async fn install_update(app: &AppHandle) -> Result<bool, String> {
     match updater.check().await {
         Ok(Some(update)) => {
             let version = update.version.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '.'), "");
-            set_status(app, &format!("Installing update {version}…"));
+            set_status(app, &format!("Installing update {version}… / جارٍ تثبيت التحديث {version}…"));
             // `download` checks the file's signature against the Alphavito update key.
             let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
             #[cfg(windows)]
