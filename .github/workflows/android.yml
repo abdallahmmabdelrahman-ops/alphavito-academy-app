@@ -201,3 +201,40 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: |
             (python3 scripts/android-test/stub.py > stub.log 2>&1 &) ; sleep 2 ; python3 scripts/android-test/drive.py lock
+
+  desktop:
+    runs-on: ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest], mode: [live, exam], exclude: [{ os: macos-latest, mode: exam }] } }
+    defaults: { run: { shell: bash } }
+    env: { PUBKEY: "${{ vars.TAURI_UPDATER_PUBKEY }}", PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri, key: "desk-${{ matrix.mode }}" }
+      - name: Build
+        run: |
+          python -m pip install --quiet pillow
+          if [ "${{ matrix.mode }}" = exam ]; then python scripts/android-test/patch_lock_test.py 127.0.0.1; fi
+          python - <<'PY'
+          import json, os, re
+          p = "src-tauri/Cargo.toml"; s = open(p).read(); open(p, "w").write(re.sub(r'(?m)^version = ".*"$', 'version = "9.9.9"', s, count=1))
+          p = "src-tauri/tauri.conf.json"; c = json.load(open(p)); c["version"] = "9.9.9"; c["plugins"]["updater"]["pubkey"] = os.environ["PUBKEY"].strip(); json.dump(c, open(p, "w"), indent=2)
+          PY
+          python scripts/make_icon.py
+          npm install --no-audit --no-fund
+          npx tauri icon app-icon.json -o src-tauri/icons
+          mkdir -p src-tauri/cert && touch src-tauri/cert/alphavito-codesign.cer
+          npx tauri build --debug --no-bundle --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Open it and look
+        run: |
+          exe="$(ls src-tauri/target/debug/alphavito-academy.exe src-tauri/target/debug/alphavito-academy 2>/dev/null | head -1)"
+          if [ "${{ matrix.mode }}" = exam ]; then AUTO=1 HOST=127.0.0.1 python scripts/android-test/stub.py > stub.log 2>&1 & sleep 3; fi
+          "$exe" > app.log 2>&1 &
+          for i in 1 2 3 4; do sleep 2; python scripts/android-test/shot.py "${{ matrix.os }}-${{ matrix.mode }}-start$i" 700; done
+          for i in 1 2 3 4 5 6; do sleep 6; python scripts/android-test/shot.py "${{ matrix.os }}-${{ matrix.mode }}-later$i" 700; done
+          cat app.log stub.log 2>/dev/null || true
