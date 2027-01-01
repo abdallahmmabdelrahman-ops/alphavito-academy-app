@@ -25,9 +25,10 @@ def wait(rx, sec=60):
         if re.search(rx, t): return t
         time.sleep(1)
     print("   last screen:", t[:600]); return ""
+seen = {}
 def tap(rx):
     for n in nodes():
-        if re.search(rx, n[0]): s(f"input tap {n[1]} {n[2]}"); time.sleep(1.5); return n[0]
+        if re.search(rx, n[0]): seen[rx] = (n[1], n[2]); s(f"input tap {n[1]} {n[2]}"); time.sleep(1.5); return n[0]
     return ""
 def shot(name, w=360):
     raw = sh("exec-out", "screencap", "-p"); 
@@ -115,3 +116,15 @@ if sys.argv[1] == "back":  # leaving the app with Android's back button from the
     for n in range(8):
         launch(); wait("START EXAM", 60); s("input keyevent BACK"); time.sleep(4); print("   round", n, "after back:", text()[:80], "| process", s(f"pidof {PKG}").strip() or "gone", flush=True)
     done()
+
+if sys.argv[1] == "blind":  # when the screen reader loses the page after an exam page, does the page itself still answer a finger?
+    starts = lambda: open("stub.log").read().count("POST /exam/start")
+    print(sh("install", "-g", "test.apk", t=300).decode()[-200:]); launch(); wait("START EXAM", 90); lost = 0; ok = True
+    for n in range(14):
+        k = starts()
+        if not tap("^START EXAM"):
+            lost += 1; x, y = seen["^START EXAM"]; s(f"input tap {x} {y}"); time.sleep(3); a = starts() > k; ok = ok and a; print("   round", n, "screen reader lost the page; finger on the button works:", a, flush=True); shot(f"blind{n}")
+        t = wait("emulator", 20)
+        if not tap("(?i)^ok$"): print("   round", n, "no OK seen", t[:80]); s("input keyevent BACK"); shot(f"nook{n}")
+        time.sleep(3)
+    ck("the page always answers a finger", ok, f"reader lost it {lost} times, {starts()} exam starts in 14 rounds"); done()
