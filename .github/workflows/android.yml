@@ -122,7 +122,7 @@ jobs:
 
   upgrade:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { api: [30, 33] } }
+    strategy: { fail-fast: false, matrix: { api: [30, 31] } }
     steps:
       - uses: actions/checkout@v4
       - run: |

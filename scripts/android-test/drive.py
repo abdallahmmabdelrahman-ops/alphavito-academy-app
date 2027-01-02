@@ -90,10 +90,12 @@ if sys.argv[1] == "live":  # after the release: a student with the public 1.2.6 
     while time.time() < e and ver() != "1.2.7":
         t = text()
         if t != last: print("   SCREEN", t[:260], flush=True); shot(f"live{k}"); k += 1; last = t
-        if not tap(r"(?i)^(install|update|install update|install anyway)\b") :
-            if re.search("(?i)allow from this source", t) and not globals().get("allowed"): tap("(?i)^allow from this source"); time.sleep(2); allowed = True; s("input keyevent BACK")
-            elif re.search("(?i)^(settings)$", t): tap("(?i)^settings$")
-            elif "Try again" in t: tap("^Try again")
+        if re.search("(?i)allow from this source", t):
+            if not globals().get("allowed"): print("   tapped", tap("(?i)^allow from this source")); time.sleep(2); allowed = True
+            s("input keyevent BACK"); time.sleep(2)
+        elif re.search(r"(?i)(^|\| )(install|update)( \||$| ·)", t): print("   tapped", tap(r"(?i)^(install|update)( ·.*)?$"), flush=True)
+        elif re.search(r"(?i)(^|\| )settings( \||$)", t): tap("(?i)^settings$")
+        elif "Try again" in t: tap("^Try again")
         time.sleep(3)
     ck("the app updated itself to 1.2.7", ver() == "1.2.7", ver()); time.sleep(5); shot("live-after"); print("   SCREEN", text()[:200]); tap("(?i)^open$"); time.sleep(2); stop(); launch(); t = wait("Sign in", 90); ck("1.2.7 opens the live academy", bool(t), t[:160]); ck("no 'new version' bar inside the app", bool(t) and "1.2.7" not in t, t[:160]); shot("live-academy"); done()
 if sys.argv[1] == "lock":  # test build against stub.py
