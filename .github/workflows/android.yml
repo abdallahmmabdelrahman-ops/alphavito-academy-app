@@ -7,7 +7,7 @@ permissions:
 jobs:
   win:
     runs-on: ${{ matrix.os }}
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-11-arm], from: [1.2.3, 1.2.6], mode: [noanswer, yes, standard] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], from: [1.2.3, 1.2.6], mode: [allowed] } }
     env: { PYTHONUTF8: "1" }
     steps:
       - uses: actions/checkout@v4

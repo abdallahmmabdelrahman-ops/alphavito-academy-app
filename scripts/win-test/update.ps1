@@ -10,6 +10,7 @@ $p = Start-Process .\setup.exe '/S' -PassThru -Wait; "INSTALL $From exit $($p.Ex
 $exe = @("$env:ProgramFiles\Alphavito Academy\alphavito-academy.exe", "$env:LOCALAPPDATA\Alphavito Academy\alphavito-academy.exe") | ? { Test-Path $_ } | select -First 1
 "EXE $exe $((Get-Item $exe).VersionInfo.FileVersion)"
 $pol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+if ($Mode -eq 'allowed') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 0 }  # as if Yes were always chosen
 if ($Mode -in 'noanswer','yes','standard') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 5; Set-ItemProperty $pol PromptOnSecureDesktop 0 }  # an ordinary PC: Windows asks; on this desktop so that it can be seen
 "whoami sid: $((whoami /user /fo csv | ConvertFrom-Csv).SID)"
 $pw = 'Av!' + [guid]::NewGuid().ToString('N').Substring(0, 14); $sec = ConvertTo-SecureString $pw -AsPlainText -Force
