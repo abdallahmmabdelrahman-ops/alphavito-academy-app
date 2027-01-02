@@ -518,12 +518,6 @@ fn device_proof_blocking(_chal: String, _hw: String) -> Result<serde_json::Value
 /// Returns true when an update was installed (the app then restarts into the new version).
 #[cfg(desktop)]
 async fn install_update(app: &AppHandle) -> Result<bool, String> {
-    // HTTPS only, signature checked against the Alphavito update key, newer versions only.
-    let updater = app
-        .updater_builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| e.to_string())?;
     // A Microsoft Store copy updates through the Store, still before the academy opens. A test
     // package installed by hand is not in the Store and is not updated.
     #[cfg(windows)]
@@ -534,7 +528,8 @@ async fn install_update(app: &AppHandle) -> Result<bool, String> {
                 return Err("The app window is not ready.".into());
             }
             set_status(app, "Checking the Microsoft Store for updates…");
-            let updated = tauri::async_runtime::spawn_blocking(move || store::update(owner))
+            let handle = app.clone();
+            let updated = tauri::async_runtime::spawn_blocking(move || store::update(&handle, owner))
                 .await
                 .map_err(|e| e.to_string())??;
             if updated {
@@ -552,9 +547,24 @@ async fn install_update(app: &AppHandle) -> Result<bool, String> {
             }
             return Ok(updated);
         }
-        store::Install::TestPackage => return Ok(false),
-        store::Install::Installer => {}
+        store::Install::TestPackage => {
+            // Only the separately compiled CI test artifact may skip Store updates.
+            #[cfg(feature = "store-test")]
+            return Ok(false);
+            #[cfg(not(feature = "store-test"))]
+            return Err("USER:This package is not signed by the Microsoft Store. Install Alphavito Academy from its official Store page.".into());
+        }
+        store::Install::Installer => {
+            #[cfg(feature = "store-build")]
+            return Err("USER:This Store build must be installed through the Microsoft Store.".into());
+        }
     }
+    // HTTPS only, signature checked against the Alphavito update key, newer versions only.
+    let updater = app
+        .updater_builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
     match updater.check().await {
         Ok(Some(update)) => {
             let version = update.version.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '.'), "");

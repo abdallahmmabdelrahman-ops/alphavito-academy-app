@@ -106,6 +106,20 @@ jobs:
           prerelease: ${{ github.event.inputs.test_build == 'true' }}
           includeUpdaterJson: true
 
+      - name: The update file for installed apps
+        # Installed apps download this file, and the website offers the setup file. It holds the signed
+        # setup and asks for the permission in front of everything else (see update-helper/src/main.rs).
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ github.event.inputs.version }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $setup = Get-Item "src-tauri/target/release/bundle/nsis/*_$($env:VERSION)_x64-setup.exe"
+          ./scripts/update-file.ps1 -Setup $setup.FullName -Version $env:VERSION -Repo $env:GITHUB_REPOSITORY
+
       - name: Remove the certificate file
         if: always()
         shell: pwsh

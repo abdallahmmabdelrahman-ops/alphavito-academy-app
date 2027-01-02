@@ -10,6 +10,11 @@ edition = "2021"
 name = "alphavito_academy_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# CI-only packages have distinct test identities and may be sideloaded in a lab.
+store-build = []
+store-test = ["store-build"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

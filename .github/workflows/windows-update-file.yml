@@ -1,0 +1,73 @@
+name: Give a published version the Windows update file
+
+# Run by hand from the Actions tab, for a version published before releases made this file themselves
+# (1.2.7). It makes the update file from that version's published setup and points latest.json at it, so
+# that Windows apps up to 1.2.3 can update. The version stays the same: apps that already have it are
+# not asked to update. Without "publish" it only builds and signs, and changes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published version (for example 1.2.7)"
+        required: true
+      publish:
+        description: "Publish it to students (otherwise only build and sign)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  update-file:
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      DST: ${{ github.repository_owner }}/alphavito-academy-downloads
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Icons
+        shell: bash
+        run: |
+          python -m pip install --quiet pillow
+          python scripts/make_icon.py
+          npm install --no-audit --no-fund
+          npx tauri icon app-icon.json -o src-tauri/icons
+      - name: Code-signing certificate
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "alphavito-codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+          "CERT_PATH=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Make the update file
+        shell: pwsh
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ secrets.DOWNLOADS_TOKEN }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"; $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.0.1" }
+          gh release download "v$env:VERSION" --repo $env:DST --pattern "*_x64-setup.exe" --dir setup
+          $setup = Get-Item setup/*_x64-setup.exe
+          $s = Get-AuthenticodeSignature $setup.FullName
+          $mine = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($env:CERT_PATH, $env:CERT_PASSWORD)
+          if ($s.SignerCertificate.Thumbprint -ne $mine.Thumbprint) { throw "The published setup is not signed with the Alphavito certificate" }
+          ./scripts/update-file.ps1 -Setup $setup.FullName -Version $env:VERSION -Repo $env:DST -NoUpload:($env:PUBLISH -ne 'true')
+      - name: Remove the certificate file
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Force -ErrorAction SilentlyContinue $env:CERT_PATH
+      - uses: actions/upload-artifact@v4
+        with:
+          name: update-file
+          path: out
+          retention-days: 7

@@ -6,6 +6,8 @@
 // must update through the Store, so on start it asks the Store for a newer version and installs it
 // before the academy opens, exactly as the installer copy forces its own updates.
 
+use std::sync::mpsc;
+use tauri::AppHandle;
 use windows::ApplicationModel::{Package, PackageSignatureKind};
 use windows::core::Interface;
 use windows::Services::Store::{StoreContext, StorePackageUpdateState};
@@ -35,25 +37,38 @@ pub fn install() -> Install {
 /// update was installed (Windows closes the app to finish it), false when the app is up to date.
 /// Blocking: call it off the main thread. `owner` is the app window, so the Store's own progress and
 /// permission boxes appear in front of it.
-pub fn update(owner: isize) -> Result<bool, String> {
-    let ctx = StoreContext::GetDefault().map_err(|e| e.message().to_string())?;
-    // A desktop app must tell the Store which window owns its dialogs.
-    if owner != 0 {
-        if let Ok(init) = ctx.cast::<IInitializeWithWindow>() {
-            let _ = unsafe { init.Initialize(HWND(owner as _)) };
-        }
-    }
-    let updates = ctx
-        .GetAppAndOptionalStorePackageUpdatesAsync()
-        .and_then(|op| op.get())
-        .map_err(|e| e.message().to_string())?;
+fn on_main<T: Send + 'static>(
+    app: &AppHandle,
+    action: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(action());
+    }).map_err(|e| e.to_string())?;
+    // The caller is a background worker; the UI thread must never wait on itself.
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+pub fn update(app: &AppHandle, owner: isize) -> Result<bool, String> {
+    // StoreContext calls that may display dialogs must start on the UI thread, with
+    // the owner HWND registered. Wait for each asynchronous operation on this worker.
+    let (ctx, pending) = on_main(app, move || {
+        let ctx = StoreContext::GetDefault().map_err(|e| e.message().to_string())?;
+        let init = ctx.cast::<IInitializeWithWindow>().map_err(|e| e.message().to_string())?;
+        unsafe { init.Initialize(HWND(owner as _)) }.map_err(|e| e.message().to_string())?;
+        let pending = ctx.GetAppAndOptionalStorePackageUpdatesAsync()
+            .map_err(|e| e.message().to_string())?;
+        Ok((ctx, pending))
+    })?;
+    let updates = pending.get().map_err(|e| e.message().to_string())?;
     if updates.Size().map_err(|e| e.message().to_string())? == 0 {
         return Ok(false);
     }
-    let result = ctx
-        .RequestDownloadAndInstallStorePackageUpdatesAsync(&updates)
-        .and_then(|op| op.get())
-        .map_err(|e| e.message().to_string())?;
+    let pending = on_main(app, move || {
+        ctx.RequestDownloadAndInstallStorePackageUpdatesAsync(&updates)
+            .map_err(|e| e.message().to_string())
+    })?;
+    let result = pending.get().map_err(|e| e.message().to_string())?;
     match result.OverallState().map_err(|e| e.message().to_string())? {
         StorePackageUpdateState::Completed => Ok(true),
         StorePackageUpdateState::Canceled => Err("USER:The app must be updated before you can continue. Press Try again and allow the Microsoft Store to update it. / يجب تحديث التطبيق قبل المتابعة. اضغط Try again واسمح لمتجر Microsoft بتحديثه.".into()),

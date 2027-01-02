@@ -46,6 +46,14 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
+      - name: Build the Windows update file (with a stand-in for the setup)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo stand-in > setup.bin
+          SETUP_EXE="$(cygpath -w "$PWD/setup.bin")" HELPER_ICON="$(cygpath -w "$PWD/src-tauri/icons/icon.ico")" \
+            cargo build --release --manifest-path update-helper/Cargo.toml
+
       # Signs with a throwaway self-signed certificate made here, the same way releases sign with the
       # Alphavito certificate, and checks the signature names that certificate (so permissions survive updates).
       - name: Throwaway code-signing certificate

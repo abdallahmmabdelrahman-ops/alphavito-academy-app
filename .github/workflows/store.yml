@@ -6,8 +6,8 @@ name: Build the Microsoft Store package
 # Run it from the Actions tab ("Run workflow") with the version and the three identity values that
 # Partner Center shows under Product management > Product identity. The run's artifact holds:
 #   AlphavitoAcademy_<version>_x64.msix       upload this to Partner Center (Microsoft signs it)
-#   AlphavitoAcademy_<version>_x64_test.msix  a test copy signed with a throwaway certificate
-#   AlphavitoAcademy_store_test.cer           that certificate (see store/README.md to try the test copy)
+# Pull requests produce a separate test-only artifact signed with a throwaway certificate.
+# Production workflow_dispatch artifacts are unsigned and contain no test update bypass.
 #
 # On pull requests it also runs with test identity values, to check the package still builds.
 # The .exe installer and its own updates (release.yml) are not affected.
@@ -85,20 +85,43 @@ jobs:
           New-Item -ItemType Directory -Force src-tauri/cert | Out-Null
           New-Item -ItemType File -Force src-tauri/cert/alphavito-codesign.cer | Out-Null
 
-      - name: Build the app (no installer)
-        run: npx tauri build --no-bundle
+      - name: Build Store production app (no installer)
+        run: npx tauri build --no-bundle --features store-build
+
+      - name: Build isolated Store test app (no installer)
+        if: github.event_name == 'pull_request'
+        run: npx tauri build --no-bundle --features store-test
 
       - name: Pack the MSIX
         shell: pwsh
         run: |
           $exe = "src-tauri/target/release/alphavito-academy.exe"
           if (-not (Test-Path $exe)) { throw "Built app not found at $exe" }
-          ./scripts/make_msix.ps1 -Exe $exe -Version $env:VERSION -IdentityName $env:IDENTITY_NAME `
-            -Publisher $env:PUBLISHER -PublisherDisplayName $env:PUBLISHER_DISPLAY_NAME -Out out -TestSign
+          $params = @{
+            Exe = $exe; Version = $env:VERSION; IdentityName = $env:IDENTITY_NAME
+            Publisher = $env:PUBLISHER; PublisherDisplayName = $env:PUBLISHER_DISPLAY_NAME; Out = "out"
+          }
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            ./scripts/make_msix.ps1 @params -TestSign
+          } else {
+            if ($env:IDENTITY_NAME -eq "Alphavito.AlphavitoAcademyTest" -or $env:PUBLISHER -eq "CN=Alphavito Store Test") {
+              throw "Use the actual reserved Partner Center product identity for production."
+            }
+            ./scripts/make_msix.ps1 @params
+          }
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: alphavito-academy-store-${{ env.VERSION }}
+          path: out/AlphavitoAcademy_${{ env.VERSION }}_x64.msix
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: alphavito-academy-store-test-only
           path: |
-            out/*.msix
-            out/*.cer
+            out/*_test.msix
+            out/AlphavitoAcademy_store_test.cer
+          if-no-files-found: error

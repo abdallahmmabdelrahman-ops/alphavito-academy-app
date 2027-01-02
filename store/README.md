@@ -37,11 +37,10 @@ The exam lock, the security key and the one-computer lock work the same in both 
 6. Each later version: run the workflow with a higher version and upload the new `.msix` in a new
    submission.
 
-## Trying the test package before the Store
+## Trying the test package before the Store (isolated lab only)
 
-`AlphavitoAcademy_<version>_x64_test.msix` is signed with a throwaway certificate, so Windows only
+`AlphavitoAcademy_<version>_x64_test.msix` from pull-request CI is signed with a throwaway certificate, so Windows only
 installs it after that certificate is trusted on the computer: double-click
 `AlphavitoAcademy_store_test.cer` > Install Certificate > Local Machine > "Trusted People", then
 double-click the `_test.msix`. Remove the certificate again afterwards (certlm.msc > Trusted People).
-A test copy does not check the Store for updates. Partner Center's private audience (package
-flights) is the other way to try a Store-signed copy before everyone sees it.
+Only pull-request CI builds use the isolated test identity and the `store-test` feature. Manual production builds do not include that feature or a self-signed test package. Never distribute the test certificate or sideloaded test build to students or disable Smart App Control. Use a Partner Center package flight to validate a genuine Store-signed install and the actual Store update flow on Windows 11 25H2 with Smart App Control enabled. Confirm fresh install, update consent/rejection, offline error, restart, and exam lock exit on a disposable reviewer account before wide rollout. Do not publish real student credentials. Keep the existing installer distribution unchanged until the Store flight passes.
