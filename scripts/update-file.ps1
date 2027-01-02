@@ -19,7 +19,7 @@ New-Item -ItemType Directory -Force out | Out-Null
 $name = "Alphavito.Academy_$($Version)_x64-update.exe"; $tag = "v$Version"
 Copy-Item update-helper/target/release/alphavito-academy-update.exe "out/$name"
 ./scripts/sign.ps1 "out/$name"
-npx tauri signer sign "out/$name"
+npx tauri signer sign --app-version $Version "out/$name"
 gh release download $tag --repo $Repo --pattern latest.json --dir out --clobber
 $j = Get-Content out/latest.json -Raw | ConvertFrom-Json -DateKind String
 if ($j.version -ne $Version) { throw "latest.json is for $($j.version)" }
