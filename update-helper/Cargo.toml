@@ -1,0 +1,26 @@
+[package]
+name = "alphavito-academy-update"
+version = "1.0.0"
+description = "Alphavito Academy"
+authors = ["Alphavito"]
+edition = "2021"
+
+[build-dependencies]
+tauri-winres = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
