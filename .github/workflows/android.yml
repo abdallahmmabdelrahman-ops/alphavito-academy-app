@@ -1,73 +1,18 @@
 name: Windows update test (test branch)
-on:
-  push:
-    branches: [android-new-look-test]
-permissions:
-  contents: read
+on: { push: { branches: [android-new-look-test] } }
+permissions: { contents: read, actions: read }
 jobs:
-  build:
+  scan:
     runs-on: windows-2025
-    env: { PYTHONUTF8: "1", TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "test" }
-    defaults: { run: { shell: bash } }
     steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-node@v4
-        with: { node-version: 20 }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: "src-tauri\nupdate-helper", key: oldapps }
-      - name: Icons and a throwaway update key
-        run: |
-          python -m pip install --quiet pillow
-          python scripts/make_icon.py
-          npm install --no-audit --no-fund
-          npx tauri icon app-icon.json -o src-tauri/icons; cp -r src-tauri/icons icons-new
-          npx tauri signer generate --ci -p test -w test.key
-      - name: The update file for the published 1.2.7, made by the release script (throwaway keys, nothing uploaded)
-        shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}", CERT_PASSWORD: "test" }
-        run: |
-          $ErrorActionPreference = "Stop"
-          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Test" -CertStoreLocation Cert:\CurrentUser\My
-          $env:CERT_PATH = "$env:RUNNER_TEMP\t.pfx"
-          Export-PfxCertificate -Cert $c -FilePath $env:CERT_PATH -Password (ConvertTo-SecureString test -AsPlainText -Force) | Out-Null
-          $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content test.key -Raw).Trim()
-          $dst = "abdallahmmabdelrahman-ops/alphavito-academy-downloads"
-          gh release download v1.2.7 --repo $dst --pattern "*_x64-setup.exe" --dir setup
-          ./scripts/update-file.ps1 -Setup (Get-Item setup/*.exe).FullName -Version 1.2.7 -Repo $dst -NoUpload
-          New-Item -ItemType Directory srv | Out-Null; Copy-Item out/*-update.exe srv/
-          (Get-Content out/latest.json -Raw) -replace 'https://github.com/[^"]*/(Alphavito[^"/]*-update.exe)', 'http://127.0.0.1:8788/$1' | Set-Content srv/latest.json
-          Get-Content srv/latest.json; Remove-Item -Recurse -Force out; git checkout -q -f .
-      - name: Apps 1.2.3 and 1.2.6 from their own code, looking for updates on this computer
-        run: |
-          cp test.key.pub "$RUNNER_TEMP/"; mkdir -p out && cp -r srv out/
-          for x in 1.2.3:e906a5b 1.2.6:c599b97; do v=${x%%:*}; git checkout -q -f ${x##*:}
-            python - "$v" <<'PY'
-          import json, os, re, sys
-          p = "src-tauri/Cargo.toml"; s = open(p).read(); open(p, "w").write(re.sub(r'(?m)^version = ".*"$', f'version = "{sys.argv[1]}"', s, count=1))
-          p = "src-tauri/tauri.conf.json"; c = json.load(open(p)); c["version"] = sys.argv[1]; u = c["plugins"]["updater"]; u["pubkey"] = open(os.environ["RUNNER_TEMP"] + "/test.key.pub").read().strip(); u["endpoints"] = ["http://127.0.0.1:8788/latest.json"]; u["dangerousInsecureTransportProtocol"] = True; c["bundle"]["createUpdaterArtifacts"] = False; json.dump(c, open(p, "w"), indent=2)
-          PY
-            python scripts/make_icon.py app-icon.png; npx tauri icon app-icon.png -o src-tauri/icons >/dev/null
-            mkdir -p src-tauri/cert && touch src-tauri/cert/alphavito-codesign.cer
-            npx tauri build --debug --bundles nsis; cp "src-tauri/target/debug/bundle/nsis/Alphavito Academy_${v}_x64-setup.exe" out/old-$v.exe
-            git checkout -q -f .; done; ls -la out
-      - uses: actions/upload-artifact@v4
-        with: { name: old, path: out, retention-days: 3 }
-  win:
-    needs: build
-    runs-on: ${{ matrix.os }}
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], from: [1.2.3, 1.2.6], mode: [noanswer, ok, allowed, standard] } }
-    env: { PYTHONUTF8: "1" }
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: old, path: old }
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: python -m pip install --quiet pillow
+        with: { name: old, path: old, run-id: 53278461590, github-token: "${{ github.token }}" }
       - shell: pwsh
         run: |
-          Start-Process python '-m http.server 8788 --bind 127.0.0.1 -d old/srv' -WindowStyle Hidden; sleep 3
-          Copy-Item old/old-${{ matrix.from }}.exe setup.exe
-          ./scripts/win-test/update.ps1 -From ${{ matrix.from }} -Mode ${{ matrix.mode }}
+          $m = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          Start-Service WinDefend -ErrorAction SilentlyContinue
+          Set-MpPreference -ExclusionPath @() ; (Get-MpPreference).ExclusionPath | % { Remove-MpPreference -ExclusionPath $_ }
+          & $m -SignatureUpdate; Get-MpComputerStatus | fl AntivirusEnabled,AntivirusSignatureLastUpdated,AMServiceEnabled
+          Get-ChildItem old/srv/*.exe | % { & $m -Scan -ScanType 3 -File $_.FullName -DisableRemediation; "SCAN $($_.Name) exit $LASTEXITCODE" }
+          [IO.File]::WriteAllText("$pwd\eicar.txt", ('X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'))
+          & $m -Scan -ScanType 3 -File "$pwd\eicar.txt" -DisableRemediation; "SCAN known test sample exit $LASTEXITCODE (2 = found)"; exit 0
