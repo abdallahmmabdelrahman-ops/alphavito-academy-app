@@ -1,19 +1,15 @@
 name: Windows update test (test branch)
 on: { push: { branches: [android-new-look-test] } }
-permissions: { contents: read, actions: read }
+permissions: { contents: read }
 jobs:
-  scan:
-    runs-on: windows-2025
+  win:
+    runs-on: ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], from: [1.2.3, 1.2.6, 1.2.7], mode: [noanswer, ok, allowed] } }
+    env: { PYTHONUTF8: "1" }
     steps:
-      - uses: actions/download-artifact@v4
-        with: { name: old, path: old, run-id: 53278461590, github-token: "${{ github.token }}" }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python -m pip install --quiet pillow
       - shell: pwsh
-        run: |
-          $ErrorActionPreference = "Continue"
-          $m = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
-          Start-Service WinDefend -ErrorAction SilentlyContinue
-          (Get-MpPreference).ExclusionPath | % { Remove-MpPreference -ExclusionPath $_ }
-          & $m -SignatureUpdate; Get-MpComputerStatus | fl AntivirusEnabled,AntivirusSignatureLastUpdated,AMServiceEnabled
-          Get-ChildItem old/srv/*.exe | % { & $m -Scan -ScanType 3 -File $_.FullName -DisableRemediation; "SCAN $($_.Name) exit $LASTEXITCODE" }
-          [IO.File]::WriteAllText("$pwd\eicar.txt", ('X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'))
-          & $m -Scan -ScanType 3 -File "$pwd\eicar.txt" -DisableRemediation; "SCAN known test sample exit $LASTEXITCODE (2 = found)"; exit 0
+        run: ./scripts/win-test/update.ps1 -From ${{ matrix.from }} -Mode ${{ matrix.mode }}
