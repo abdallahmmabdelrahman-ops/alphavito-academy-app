@@ -22,24 +22,26 @@ jobs:
           python -m pip install --quiet pillow
           python scripts/make_icon.py
           npm install --no-audit --no-fund
-          npx tauri icon app-icon.json -o icons-new
+          npx tauri icon app-icon.json -o src-tauri/icons; cp -r src-tauri/icons icons-new
           npx tauri signer generate --ci -p test -w test.key
-      - name: The update file, holding the published 1.2.7 setup
+      - name: The update file for the published 1.2.7, made by the release script (throwaway keys, nothing uploaded)
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}", CERT_PASSWORD: "test" }
         run: |
-          curl -fsSL -o real-setup.exe https://github.com/abdallahmmabdelrahman-ops/alphavito-academy-downloads/releases/download/v1.2.7/Alphavito.Academy_1.2.7_x64-setup.exe
-          export SETUP_EXE="$(cygpath -w "$PWD/real-setup.exe")" HELPER_ICON="$(cygpath -w "$PWD/icons-new/icon.ico")"
-          (cd update-helper && cargo build --release)
-          mkdir -p srv && cp update-helper/target/release/alphavito-academy-update.exe srv/update.exe
-          npx tauri signer sign -f test.key -p test srv/update.exe
-          python - <<'PY'
-          import json
-          u = {"signature": open("srv/update.exe.sig").read().strip(), "url": "http://127.0.0.1:8788/update.exe"}
-          json.dump({"version": "1.2.7", "notes": "", "pub_date": "2027-01-02T00:36:32.461Z", "platforms": {"windows-x86_64": u, "windows-x86_64-nsis": u}}, open("srv/latest.json", "w"))
-          PY
-          ls -la srv
+          $ErrorActionPreference = "Stop"
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Test" -CertStoreLocation Cert:\CurrentUser\My
+          $env:CERT_PATH = "$env:RUNNER_TEMP\t.pfx"
+          Export-PfxCertificate -Cert $c -FilePath $env:CERT_PATH -Password (ConvertTo-SecureString test -AsPlainText -Force) | Out-Null
+          $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content test.key -Raw).Trim()
+          $dst = "abdallahmmabdelrahman-ops/alphavito-academy-downloads"
+          gh release download v1.2.7 --repo $dst --pattern "*_x64-setup.exe" --dir setup
+          ./scripts/update-file.ps1 -Setup (Get-Item setup/*.exe).FullName -Version 1.2.7 -Repo $dst -NoUpload
+          New-Item -ItemType Directory srv | Out-Null; Copy-Item out/*-update.exe srv/
+          (Get-Content out/latest.json -Raw) -replace 'https://github.com/[^"]*/(Alphavito[^"/]*-update.exe)', 'http://127.0.0.1:8788/$1' | Set-Content srv/latest.json
+          Get-Content srv/latest.json; Remove-Item -Recurse -Force out; git checkout -q -f .
       - name: Apps 1.2.3 and 1.2.6 from their own code, looking for updates on this computer
         run: |
-          cp test.key.pub icons-new/icon.ico "$RUNNER_TEMP/"; mkdir -p out && cp -r srv out/
+          cp test.key.pub "$RUNNER_TEMP/"; mkdir -p out && cp -r srv out/
           for x in 1.2.3:e906a5b 1.2.6:c599b97; do v=${x%%:*}; git checkout -q -f ${x##*:}
             python - "$v" <<'PY'
           import json, os, re, sys
