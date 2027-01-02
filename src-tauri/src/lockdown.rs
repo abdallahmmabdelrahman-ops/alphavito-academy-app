@@ -175,6 +175,19 @@ pub const MAC_EXTRA_LIST: &[&str] = &[
     "ChromeRemoteDesktopHost", "remoting_me2me_host", "Screen Sharing", "Remote Desktop",
 ];
 
+/// Web browsers, by the name of their main program. A browser can share the screen (Google Meet,
+/// Zoom or Teams on the web), and on macOS 15.4 and later such a share may include the exam window,
+/// so browsers are closed for the exam like the programs above. Only the main program is matched (not
+/// every program inside the browser's app), so macOS's own helpers that live inside Safari are left
+/// alone; closing the main program ends its tabs and any screen share.
+pub const MAC_BROWSERS: &[&str] = &[
+    "Safari", "Safari Technology Preview", "Google Chrome", "Google Chrome Beta", "Google Chrome Dev",
+    "Google Chrome Canary", "Chromium", "Microsoft Edge", "Microsoft Edge Beta", "Microsoft Edge Dev",
+    "Microsoft Edge Canary", "firefox", "Brave Browser", "Brave Browser Beta", "Brave Browser Nightly",
+    "Arc", "Opera", "Opera GX", "Vivaldi", "Orion", "DuckDuckGo", "zen", "Yandex", "Comet", "Dia",
+    "Sidekick", "Thorium", "Waterfox", "LibreWolf", "Tor Browser",
+];
+
 fn mac_entry_matches(entry: &str, name: &str) -> bool {
     match entry.strip_suffix('*') {
         Some(prefix) => name.len() >= prefix.len() && name[..prefix.len()].eq_ignore_ascii_case(prefix),
@@ -196,7 +209,8 @@ pub fn mac_names(path: &str) -> (String, Option<String>) {
 pub fn classify_mac(path: &str) -> Option<Tier> {
     let (exe, app) = mac_names(path);
     let hit = |n: &str| MAC_SEB_LIST.iter().chain(MAC_EXTRA_LIST.iter()).any(|e| mac_entry_matches(e, n));
-    if hit(&exe) || app.as_deref().map(hit).unwrap_or(false) {
+    let browser = MAC_BROWSERS.iter().any(|e| e.eq_ignore_ascii_case(&exe));
+    if hit(&exe) || app.as_deref().map(hit).unwrap_or(false) || browser {
         Some(Tier::Program)
     } else {
         None
@@ -495,7 +509,7 @@ mod sys {
 
 // ---------- macOS lockdown ----------
 //
-// - Capture programs: listed with `ps` every 0.7 seconds and closed (only this person's own programs:
+// - Capture programs and web browsers: listed with `ps` every 0.7 seconds and closed (only this person's own programs:
 //   macOS does not let an app close other users' programs).
 // - Keyboard: a keyboard event tap lets only the plain arrow keys through. macOS allows this only
 //   after the person turns Alphavito Academy on under System Settings → Privacy & Security →
@@ -902,7 +916,15 @@ mod tests {
         assert_eq!(t("/Applications/Microsoft Teams.app/Contents/MacOS/MSTeams"), Some(Tier::Program));
         assert_eq!(t("/System/Library/CoreServices/screencaptureui.app/Contents/MacOS/screencaptureui"), Some(Tier::Program));
         assert_eq!(t("/System/Applications/QuickTime Player.app/Contents/MacOS/QuickTime Player"), Some(Tier::Program));
-        assert_eq!(t("/Applications/Safari.app/Contents/MacOS/Safari"), None);
+        assert_eq!(t("/Applications/Safari.app/Contents/MacOS/Safari"), Some(Tier::Program));
+        assert_eq!(t("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"), Some(Tier::Program));
+        assert_eq!(t("/Applications/Firefox.app/Contents/MacOS/firefox"), Some(Tier::Program));
+        assert_eq!(t("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"), Some(Tier::Program));
+        assert_eq!(t("/Applications/Arc.app/Contents/MacOS/Arc"), Some(Tier::Program));
+        // Only a browser's main program: its helpers and macOS's own Safari services are left alone.
+        assert_eq!(t("/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/1/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"), None);
+        assert_eq!(t("/Applications/Safari.app/Contents/XPCServices/com.apple.Safari.SafeBrowsing.Service.xpc/Contents/MacOS/com.apple.Safari.SafeBrowsing.Service"), None);
+        assert_eq!(t("/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"), None);
         assert_eq!(t("/usr/libexec/obsd"), None);
         assert_eq!(t("/Applications/Alphavito Academy.app/Contents/MacOS/alphavito-academy"), None);
         assert_eq!(mac_names("/Applications/zoom.us.app/Contents/MacOS/zoom.us"), ("zoom.us".to_string(), Some("zoom.us".to_string())));
