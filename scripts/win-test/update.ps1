@@ -1,5 +1,5 @@
 # TEST BRANCH ONLY. Installs a published version, opens it as a student does, and watches it update itself.
-param([string]$From, [int]$Opens = 3)
+param([string]$From, [string]$Mode = "quiet", [int]$Opens = 2)
 $ErrorActionPreference = 'Continue'; $start = Get-Date
 $dl = "https://github.com/abdallahmmabdelrahman-ops/alphavito-academy-downloads/releases/download/v$From/Alphavito.Academy_${From}_x64-setup.exe"
 Invoke-WebRequest $dl -OutFile setup.exe
@@ -9,10 +9,22 @@ function Procs { (Get-CimInstance Win32_Process | ? { $_.Name -match 'alphavito'
 $p = Start-Process .\setup.exe '/S' -PassThru -Wait; "INSTALL $From exit $($p.ExitCode) -> $(Ver)"
 $exe = @("$env:ProgramFiles\Alphavito Academy\alphavito-academy.exe", "$env:LOCALAPPDATA\Alphavito Academy\alphavito-academy.exe") | ? { Test-Path $_ } | select -First 1
 "EXE $exe $((Get-Item $exe).VersionInfo.FileVersion)"
+$pol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+if ($Mode -in 'noanswer','yes') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 5; Set-ItemProperty $pol PromptOnSecureDesktop 0 }  # an ordinary PC: Windows asks; on this desktop so that it can be seen
+function Open-App([string]$File, [string]$Arg = '') {  # as an ordinary student starts it: without administrator rights
+  $a = if ($Arg) { New-ScheduledTaskAction -Execute $File -Argument $Arg } else { New-ScheduledTaskAction -Execute $File }
+  Register-ScheduledTask -TaskName av -Force -Action $a -Principal (New-ScheduledTaskPrincipal -UserId (whoami) -LogonType Interactive -RunLevel Limited) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null
+  Start-ScheduledTask av }
+$sig = '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int p); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);'
+Add-Type -MemberDefinition $sig -Name W -Namespace U
+function Front { $p = 0; $h = [U.W]::GetForegroundWindow(); [void][U.W]::GetWindowThreadProcessId($h, [ref]$p); $b = New-Object Text.StringBuilder 200; [void][U.W]::GetWindowText($h, $b, 200); "$((Get-Process -Id $p -EA SilentlyContinue).Name):'$b'" }
+function Level { Get-Process alphavito-academy -EA SilentlyContinue | % { $o = whoami /groups > $null; "pid $($_.Id)" } }
+if ($Mode -eq 'over') { "---- the new setup file is run by hand over $From"; Invoke-WebRequest ($dl -replace [regex]::Escape($From), '1.2.7') -OutFile "$env:TEMP\new-setup.exe"; Open-App "$env:TEMP\new-setup.exe" '/P'; sleep 25; "AFTER SETUP $(Ver)"; $Opens = 2 }
 for ($o = 1; $o -le $Opens; $o++) {
-  "---- OPEN $o"; if (-not (Get-Process alphavito-academy -EA SilentlyContinue)) { Start-Process explorer.exe "`"$exe`"" } else { "still open from before: closing it"; Stop-Process -Name alphavito-academy -Force; sleep 3; Start-Process explorer.exe "`"$exe`"" }
-  $last = ''
-  for ($t = 0; $t -lt 90; $t += 3) { sleep 3; $n = "$(Ver) | $(Procs)"; if ($n -ne $last) { "t=$($t+3)s $n"; $last = $n; python scripts/android-test/shot.py "open$o-$($t+3)" 560 } }
+  "---- OPEN $o"; if (-not (Get-Process alphavito-academy -EA SilentlyContinue)) { Open-App $exe } else { "still open from before: closing it"; Stop-Process -Name alphavito-academy -Force; sleep 3; Open-App $exe }
+  $last = ''; $said = $false
+  for ($t = 0; $t -lt $(if ($Mode -eq "noanswer") { 165 } else { 60 }); $t += 3) { sleep 3; $n = "$(Ver) | front=$(Front) | $(Procs)";
+    if ($Mode -eq 'yes' -and -not $said -and (Get-Process consent -EA SilentlyContinue)) { python scripts/android-test/shot.py "ask$o" 800; sleep 1; $ws = New-Object -ComObject WScript.Shell; [void]$ws.AppActivate((Get-Process consent)[0].Id); sleep 1; $ws.SendKeys('%y'); $said = $true; "answered Yes; front=$(Front)" } if ($n -ne $last) { "t=$($t+3)s $n"; $last = $n; python scripts/android-test/shot.py "open$o-$($t+3)" 640 } }
   "AFTER OPEN $o : version $(Ver) file $((Get-Item $exe).VersionInfo.FileVersion) running $([bool](Get-Process alphavito-academy -EA SilentlyContinue))"; python scripts/android-test/shot.py "open$o-end" 700
 }
 Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$start; Level=1,2,3} -EA SilentlyContinue | ? { $_.Message -match 'alphavito|setup' } | select -First 12 | % { "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message -replace '\s+',' ')".Substring(0, [Math]::Min(900, "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message -replace '\s+',' ')".Length)) }
