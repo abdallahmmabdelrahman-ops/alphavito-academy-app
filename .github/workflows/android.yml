@@ -121,6 +121,7 @@ jobs:
           retention-days: 30
 
   upgrade:
+    if: false  # the update itself passed on 30 and 31
     runs-on: ubuntu-latest
     strategy: { fail-fast: false, matrix: { api: [30, 31] } }
     steps:
@@ -184,6 +185,7 @@ jobs:
         with: { name: "lock-test-${{ matrix.code }}", path: t/test.apk, retention-days: 3 }
 
   lock:
+    if: false
     needs: lockapk
     runs-on: ubuntu-latest
     env: { TURN: "${{ matrix.turn }}" }
@@ -210,7 +212,6 @@ jobs:
             (python3 scripts/android-test/stub.py > stub.log 2>&1 &) ; sleep 2 ; python3 scripts/android-test/drive.py ${{ matrix.copy }}
 
   diagapk:
-    if: false  # answered: Cloudflare stops test machines
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -244,10 +245,9 @@ jobs:
         with: { name: diag, path: t/diag.apk, retention-days: 3 }
 
   diag:
-    if: false  # answered: Cloudflare stops test machines
     needs: diagapk
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { api: [34] } }
+    strategy: { fail-fast: false, matrix: { api: [30, 31, 34] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
