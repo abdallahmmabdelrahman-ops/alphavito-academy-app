@@ -36,6 +36,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 mod lockdown;
+#[cfg(windows)]
+mod store;
 #[cfg(target_os = "android")]
 mod android;
 
@@ -516,6 +518,47 @@ fn device_proof_blocking(_chal: String, _hw: String) -> Result<serde_json::Value
 /// Returns true when an update was installed (the app then restarts into the new version).
 #[cfg(desktop)]
 async fn install_update(app: &AppHandle) -> Result<bool, String> {
+    // A Microsoft Store copy updates through the Store, still before the academy opens. A test
+    // package installed by hand is not in the Store and is not updated.
+    #[cfg(windows)]
+    match store::install() {
+        store::Install::Store => {
+            let owner = hwnd_of(app);
+            if owner == 0 {
+                return Err("The app window is not ready.".into());
+            }
+            set_status(app, "Checking the Microsoft Store for updates…");
+            let handle = app.clone();
+            let updated = tauri::async_runtime::spawn_blocking(move || store::update(&handle, owner))
+                .await
+                .map_err(|e| e.to_string())??;
+            if updated {
+                // Windows usually closes the app itself to finish the update; if it has not, close it
+                // so the next start runs the new version.
+                set_status(app, "Update installed. Open Alphavito Academy again from the Start menu. / تم تثبيت التحديث. افتح Alphavito Academy مرة أخرى من قائمة ابدأ.");
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.eval("window.avKeepStatus = true");
+                }
+                let a = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(6));
+                    a.exit(0);
+                });
+            }
+            return Ok(updated);
+        }
+        store::Install::TestPackage => {
+            // Only the separately compiled CI test artifact may skip Store updates.
+            #[cfg(feature = "store-test")]
+            return Ok(false);
+            #[cfg(not(feature = "store-test"))]
+            return Err("USER:This package is not signed by the Microsoft Store. Install Alphavito Academy from its official Store page.".into());
+        }
+        store::Install::Installer => {
+            #[cfg(feature = "store-build")]
+            return Err("USER:This Store build must be installed through the Microsoft Store.".into());
+        }
+    }
     // HTTPS only, signature checked against the Alphavito update key, newer versions only.
     let updater = app
         .updater_builder()

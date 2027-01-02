@@ -10,6 +10,11 @@ edition = "2021"
 name = "alphavito_academy_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# CI-only packages have distinct test identities and may be sideloaded in a lab.
+store-build = []
+store-test = ["store-build"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -38,6 +43,16 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
     "Win32_System_Registry",
+    "Win32_UI_Shell",
+] }
+
+# Microsoft Store copies: which package this is, and updates through the Store (see store.rs).
+windows = { version = "0.58", features = [
+    "ApplicationModel",
+    "Foundation",
+    "Foundation_Collections",
+    "Services_Store",
+    "Win32_Foundation",
     "Win32_UI_Shell",
 ] }
 
