@@ -1,0 +1,151 @@
+//! The update file that installed Windows apps download (not the one on the website).
+//!
+//! Apps up to version 1.2.3 start the update file and close at once. The setup file needs
+//! administrator rights, and because the app is already gone, Windows' permission box opens without
+//! focus, usually only as a blinking taskbar icon: nobody sees it, nothing is installed, and the next
+//! start does the same. Those apps cannot be changed any more, but what they download can. This small
+//! program holds the signed setup file and needs no rights itself, so it opens in front, says what is
+//! about to happen, and asks Windows for the permission from its own window.
+//!
+//! Apps from version 1.2.4 on ask for the permission themselves and start this file with it: then the
+//! setup runs straight away, without another question.
+//!
+//! Newer versions of Windows also reopen the app behind the other open windows after an update, so that it
+//! seems to have closed for good. This program waits for its window and brings it to the front.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod win {
+    use std::ffi::{OsStr, OsString};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, HWND};
+    use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    static SETUP: &[u8] = include_bytes!(env!("SETUP_EXE"));
+    const TITLE: &str = "Alphavito Academy";
+
+    fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+        s.as_ref().encode_wide().chain(Some(0)).collect()
+    }
+
+    /// A message that stays in front of every other window. True when OK (or Try again) was pressed.
+    fn say(owner: HWND, text: &str, buttons: MESSAGEBOX_STYLE) -> bool {
+        let (t, c) = (wide(text), wide(TITLE));
+        let r = unsafe { MessageBoxW(owner, t.as_ptr(), c.as_ptr(), buttons | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND) };
+        r == IDOK || r == IDRETRY
+    }
+
+    /// A window that is always there, so that Windows' permission box belongs to it and opens in front.
+    fn owner() -> HWND {
+        unsafe {
+            let (class, title) = (wide("STATIC"), wide(TITLE));
+            let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            CreateWindowExW(WS_EX_TOPMOST | WS_EX_APPWINDOW, class.as_ptr(), title.as_ptr(), WS_POPUP | WS_VISIBLE, w / 2, h / 2, 1, 1, 0 as _, 0 as _, 0 as _, std::ptr::null())
+        }
+    }
+
+    /// Starts the setup and waits for its end. `Err` holds the Windows error.
+    fn run(setup: &Path, args: &str, verb: &str, hwnd: HWND) -> Result<(), u32> {
+        let (verb, file, params) = (wide(verb), wide(setup), wide(args));
+        let mut i: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        i.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        i.fMask = SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS;
+        i.hwnd = hwnd;
+        i.lpVerb = verb.as_ptr();
+        i.lpFile = file.as_ptr();
+        i.lpParameters = params.as_ptr();
+        i.nShow = SW_SHOWNORMAL;
+        if unsafe { ShellExecuteExW(&mut i) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        if !i.hProcess.is_null() {
+            unsafe {
+                // Our windows must not cover the setup's progress bar.
+                ShowWindow(hwnd, SW_HIDE);
+                WaitForSingleObject(i.hProcess, INFINITE);
+                CloseHandle(i.hProcess);
+            }
+        }
+        Ok(())
+    }
+
+    /// The setup has reopened the app (/R): puts its window in front of the others.
+    fn show_app() {
+        let (class, title) = (wide("Tauri Window"), wide(TITLE));
+        for _ in 0..60 {
+            let w = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+            if !w.is_null() && unsafe { IsWindowVisible(w) } != 0 {
+                let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+                unsafe {
+                    SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, keep);
+                    SetWindowPos(w, HWND_NOTOPMOST, 0, 0, 0, 0, keep);
+                    SetForegroundWindow(w);
+                }
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+
+    fn unpack() -> std::io::Result<(PathBuf, PathBuf)> {
+        let dir = std::env::temp_dir().join(format!("alphavito-academy-setup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("Alphavito Academy setup.exe");
+        std::fs::write(&file, SETUP)?;
+        Ok((dir, file))
+    }
+
+    pub fn main() {
+        // What the app asked for (/P /UPDATE /R ...) goes on to the setup.
+        let args = std::env::args_os().skip(1).map(quote).collect::<Vec<_>>().join(" ");
+        let (dir, setup) = match unpack() {
+            Ok(x) => x,
+            Err(e) => {
+                say(0 as _, &format!("The update could not be unpacked ({e}). Download the app again from the academy website.\n\nتعذّر تجهيز التحديث. نزّل التطبيق مرة أخرى من موقع الأكاديمية."), MB_OK);
+                return;
+            }
+        };
+        if unsafe { IsUserAnAdmin() } != 0 {
+            if run(&setup, &args, "open", 0 as _).is_ok() && args.contains("/R") {
+                show_app();
+            }
+        } else {
+            let hwnd = owner();
+            let mut text = "A new version of Alphavito Academy is ready.\n\nPress OK, then choose Yes when Windows asks for permission. The app opens again by itself.\n\nيوجد إصدار جديد من تطبيق أكاديمية ألفافيتو.\nاضغط OK (موافق)، ثم اختر Yes (نعم) عندما يطلب Windows الإذن. سيُعاد فتح التطبيق تلقائيًا.".to_string();
+            let mut buttons = MB_OKCANCEL;
+            while say(hwnd, &text, buttons) {
+                unsafe { SetForegroundWindow(hwnd) };
+                match run(&setup, &args, "runas", hwnd) {
+                    Ok(()) => {
+                        if args.contains("/R") {
+                            show_app();
+                        }
+                        break;
+                    }
+                    Err(e) => {
+                        text = if e == ERROR_CANCELLED {
+                            "The update was not installed, because No was chosen in Windows' permission box.\n\nPress Retry and choose Yes.\n\nلم يُثبَّت التحديث لأنه تم اختيار No (لا) في نافذة الإذن.\nاضغط Retry (إعادة المحاولة) ثم اختر Yes (نعم).".into()
+                        } else {
+                            format!("The update could not start (Windows error {e}).\n\nPress Retry, or download the app again from the academy website.\n\nتعذّر بدء التحديث. اضغط Retry (إعادة المحاولة)، أو نزّل التطبيق مرة أخرى من موقع الأكاديمية.")
+                        };
+                        buttons = MB_RETRYCANCEL;
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn quote(a: OsString) -> String {
+        let a = a.to_string_lossy().into_owned();
+        if a.contains(' ') { format!("\"{a}\"") } else { a }
+    }
+}
+
+fn main() {
+    #[cfg(windows)]
+    win::main();
+}

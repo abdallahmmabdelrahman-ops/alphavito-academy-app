@@ -2,7 +2,7 @@
 param([string]$From, [string]$Mode = "quiet", [int]$Opens = 2)
 $ErrorActionPreference = 'Continue'; $start = Get-Date
 $dl = "https://github.com/abdallahmmabdelrahman-ops/alphavito-academy-downloads/releases/download/v$From/Alphavito.Academy_${From}_x64-setup.exe"
-Invoke-WebRequest $dl -OutFile setup.exe
+if (-not (Test-Path setup.exe)) { Invoke-WebRequest $dl -OutFile setup.exe }
 function Ver { $r = Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -EA SilentlyContinue | ? DisplayName -like 'Alphavito*'; ($r | % { "$($_.DisplayVersion)@$($_.InstallLocation)" }) -join ';' }
 function Procs { (Get-CimInstance Win32_Process | ? { $_.Name -match 'alphavito' -or $_.Name -match 'setup' -or $_.Name -eq 'consent.exe' } | % { "$($_.Name)[$($_.ProcessId)<$($_.ParentProcessId)] $($_.CommandLine)" }) -join ' || ' }
 "UAC: EnableLUA=$((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System).EnableLUA) ConsentPromptBehaviorAdmin=$((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System).ConsentPromptBehaviorAdmin) OS=$((Get-CimInstance Win32_OperatingSystem).Caption) user=$(whoami)"
@@ -11,7 +11,7 @@ $exe = @("$env:ProgramFiles\Alphavito Academy\alphavito-academy.exe", "$env:LOCA
 "EXE $exe $((Get-Item $exe).VersionInfo.FileVersion)"
 $pol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 if ($Mode -eq 'allowed') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 0 }  # as if Yes were always chosen
-if ($Mode -in 'noanswer','yes','standard') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 5; Set-ItemProperty $pol PromptOnSecureDesktop 0 }  # an ordinary PC: Windows asks; on this desktop so that it can be seen
+if ($Mode -in 'noanswer','ok','yes','standard') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 5; Set-ItemProperty $pol PromptOnSecureDesktop 0 }  # an ordinary PC: Windows asks; on this desktop so that it can be seen
 "whoami sid: $((whoami /user /fo csv | ConvertFrom-Csv).SID)"
 $pw = 'Av!' + [guid]::NewGuid().ToString('N').Substring(0, 14); $sec = ConvertTo-SecureString $pw -AsPlainText -Force
 New-LocalUser student -Password $sec | Out-Null; if ($Mode -ne 'standard') { Add-LocalGroupMember Administrators student }; Add-LocalGroupMember Users student -EA SilentlyContinue
@@ -32,9 +32,11 @@ if ($Mode -eq 'over') { "---- the new setup file is run by hand over $From"; Inv
 for ($o = 1; $o -le $Opens; $o++) {
   "---- OPEN $o"; if (-not (Get-Process alphavito-academy -EA SilentlyContinue)) { Open-App $exe } else { "still open from before: closing it"; Stop-Process -Name alphavito-academy -Force; sleep 3; Open-App $exe }
   $last = ''; $said = $false
-  for ($t = 0; $t -lt $(if ($Mode -in "noanswer","standard") { 165 } else { 75 }); $t += 3) { sleep 3; $n = "$(Ver) | front=$(Front) | $(Procs)";
+  for ($t = 0; $t -lt $(if ($Mode -in "xx") { 165 } else { 75 }); $t += 3) { sleep 3; $hp = Get-Process | ? { $_.Name -match '-installer$|setup$|^update' -and $_.MainWindowTitle -eq 'Alphavito Academy' } | select -First 1
+    if ($hp -and $Mode -ne 'noanswer' -and -not $said) { python scripts/android-test/shot.py "message$o" 800; "MESSAGE in front: $(Front) from $($hp.Name)"; $ws = New-Object -ComObject WScript.Shell; [void]$ws.AppActivate($hp.Id); sleep 1; $ws.SendKeys('{ENTER}'); $said = $true; sleep 2 }
+    $n = "$(Ver) | front=$(Front) | $(Procs)";
     if ($Mode -eq 'yes' -and -not $said -and (Get-Process consent -EA SilentlyContinue)) { python scripts/android-test/shot.py "ask$o" 800; sleep 1; $ws = New-Object -ComObject WScript.Shell; [void]$ws.AppActivate((Get-Process consent)[0].Id); sleep 1; $ws.SendKeys('%y'); $said = $true; "answered Yes; front=$(Front)" } if ($n -ne $last) { "t=$($t+3)s $n"; $last = $n; python scripts/android-test/shot.py "open$o-$($t+3)" 640 } }
-  "AFTER OPEN $o : version $(Ver) file $((Get-Item $exe).VersionInfo.FileVersion) running $([bool](Get-Process alphavito-academy -EA SilentlyContinue))"; python scripts/android-test/shot.py "open$o-end" 700
+  "FRONT AT END: $(Front)"; "AFTER OPEN $o : version $(Ver) file $((Get-Item $exe).VersionInfo.FileVersion) running $([bool](Get-Process alphavito-academy -EA SilentlyContinue))"; python scripts/android-test/shot.py "open$o-end" 700
 }
 Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$start; Level=1,2,3} -EA SilentlyContinue | ? { $_.Message -match 'alphavito|setup' } | select -First 12 | % { "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message -replace '\s+',' ')".Substring(0, [Math]::Min(900, "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message -replace '\s+',' ')".Length)) }
 Get-ChildItem $env:TEMP -Filter 'alphavito*' | % { "TEMP $($_.FullName)" }
