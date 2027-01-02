@@ -106,6 +106,41 @@ jobs:
           prerelease: ${{ github.event.inputs.test_build == 'true' }}
           includeUpdaterJson: true
 
+      - name: The update file for installed apps
+        # Installed apps download this file, and the website offers the setup file. It holds the signed
+        # setup and asks for the permission in front of everything else (see update-helper/src/main.rs).
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ github.event.inputs.version }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"; $PSNativeCommandUseErrorActionPreference = $true
+          $setup = Get-Item "src-tauri/target/release/bundle/nsis/*_$($env:VERSION)_x64-setup.exe"
+          if (@($setup).Count -ne 1) { throw "The setup file was not found" }
+          $env:SETUP_EXE = $setup.FullName
+          $env:HELPER_ICON = (Resolve-Path src-tauri/icons/icon.ico).Path
+          (Get-Content update-helper/Cargo.toml -Raw) -replace '(?m)^version = ".*"$', "version = `"$env:VERSION`"" | Set-Content update-helper/Cargo.toml -NoNewline
+          cargo build --release --manifest-path update-helper/Cargo.toml
+          New-Item -ItemType Directory -Force out | Out-Null
+          $name = "Alphavito.Academy_$($env:VERSION)_x64-update.exe"
+          Copy-Item update-helper/target/release/alphavito-academy-update.exe "out/$name"
+          ./scripts/sign.ps1 "out/$name"
+          npx tauri signer sign "out/$name"
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern latest.json --dir out --clobber
+          $j = Get-Content out/latest.json -Raw | ConvertFrom-Json -DateKind String
+          $sig = (Get-Content "out/$name.sig" -Raw).Trim()
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/$name"
+          $mine = @($j.platforms.PSObject.Properties | Where-Object Name -like 'windows-x86_64*')
+          if ($mine.Count -eq 0) { throw "latest.json has no Windows update" }
+          foreach ($x in $mine) { $x.Value.signature = $sig; $x.Value.url = $url }
+          $j | ConvertTo-Json -Depth 10 | Set-Content out/latest.json
+          Get-Content out/latest.json
+          gh release upload $env:TAG "out/$name" "out/$name.sig" --repo $env:GITHUB_REPOSITORY --clobber
+          gh release upload $env:TAG out/latest.json --repo $env:GITHUB_REPOSITORY --clobber
+
       - name: Remove the certificate file
         if: always()
         shell: pwsh
