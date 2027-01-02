@@ -1,20 +1,15 @@
 name: Windows update test (test branch)
 on: { push: { branches: [android-new-look-test] } }
-permissions: { contents: read, actions: read }
+permissions: { contents: read }
 jobs:
-  check:
-    runs-on: windows-2025
-    env: { PYTHONUTF8: "1", PUBKEY: "${{ vars.TAURI_UPDATER_PUBKEY }}", GH_TOKEN: "${{ github.token }}" }
+  win:
+    runs-on: ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], from: [1.2.3, 1.2.6, 1.2.7], mode: [noanswer, ok, allowed] } }
+    env: { PYTHONUTF8: "1" }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: update-file, path: new, run-id: 53291751707, github-token: "${{ github.token }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python -m pip install --quiet pillow
       - shell: pwsh
-        run: |
-          pip install --quiet cryptography
-          gh release download v1.2.7 --repo abdallahmmabdelrahman-ops/alphavito-academy-downloads --pattern "*_x64-setup.exe" --pattern latest.json --dir pub
-          python scripts/win-test/check_update_file.py new (Get-Item pub/*setup.exe).FullName pub/latest.json
-          if ($LASTEXITCODE) { exit 1 }
-          $a = Get-AuthenticodeSignature (Get-Item new/*-update.exe); $b = Get-AuthenticodeSignature (Get-Item pub/*setup.exe)
-          "signer same: $($a.SignerCertificate.Thumbprint -eq $b.SignerCertificate.Thumbprint) | $($a.SignerCertificate.Subject) | $($a.Status)"
-          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File (Get-Item new/*-update.exe).FullName -DisableRemediation; "scan exit $LASTEXITCODE"; exit 0
+        run: ./scripts/win-test/update.ps1 -From ${{ matrix.from }} -Mode ${{ matrix.mode }}
