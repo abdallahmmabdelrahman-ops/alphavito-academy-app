@@ -2,14 +2,9 @@ name: Windows update test (test branch)
 on: { push: { branches: [android-new-look-test] } }
 permissions: { contents: read }
 jobs:
-  counts:
-    runs-on: ubuntu-latest
-    env: { GH_TOKEN: "${{ github.token }}" }
-    steps:
-      - run: gh api repos/abdallahmmabdelrahman-ops/alphavito-academy-downloads/releases --jq '.[]|.tag_name as $t|.assets[]|[$t,.name,.download_count]|@tsv'
   win:
     runs-on: windows-2025
-    strategy: { fail-fast: false, matrix: { from: [1.2.3, 1.2.6], mode: [blocktemp, killed, denyuser] } }
+    strategy: { fail-fast: false, matrix: { from: [1.0.0, 1.1.0, 1.2.0, 1.2.2], mode: [noanswer, allowed] } }
     env: { PYTHONUTF8: "1" }
     steps:
       - uses: actions/checkout@v4

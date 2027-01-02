@@ -1,7 +1,7 @@
 # TEST BRANCH ONLY. Installs a published version, opens it as a student does, and watches it update itself.
 param([string]$From, [string]$Mode = "quiet", [int]$Opens = 2)
 $ErrorActionPreference = 'Continue'; $start = Get-Date
-$dl = "https://github.com/abdallahmmabdelrahman-ops/alphavito-academy-downloads/releases/download/v$From/Alphavito.Academy_${From}_x64-setup.exe"
+$dl = "https://github.com/abdallahmmabdelrahman-ops/alphavito-academy-app/releases/download/v$From/Alphavito.Academy_${From}_x64-setup.exe"
 if (-not (Test-Path setup.exe)) { Invoke-WebRequest $dl -OutFile setup.exe }
 function Ver { $r = Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -EA SilentlyContinue | ? DisplayName -like 'Alphavito*'; ($r | % { "$($_.DisplayVersion)@$($_.InstallLocation)" }) -join ';' }
 function Procs { (Get-CimInstance Win32_Process | ? { $_.Name -match 'alphavito' -or $_.Name -match 'setup' -or $_.Name -eq 'consent.exe' } | % { "$($_.Name)[$($_.ProcessId)<$($_.ParentProcessId)] $($_.CommandLine)" }) -join ' || ' }
