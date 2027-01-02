@@ -1,0 +1,9 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- The academy's look: black behind the page while it loads and behind Android's own bars. -->
+    <style name="Theme.alphavito_academy" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/academy_black</item>
+        <item name="android:statusBarColor">@color/academy_black</item>
+        <item name="android:navigationBarColor">@color/academy_black</item>
+        <item name="android:windowSplashScreenBackground">@color/academy_black</item>
+    </style>
+</resources>

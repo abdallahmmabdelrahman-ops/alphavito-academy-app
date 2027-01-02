@@ -8,7 +8,8 @@ src-tauri/gen/android/keystore.properties
 src-tauri/icons/
 src-tauri/cert/
 src-tauri/tauri.windows.conf.json
-app-icon.png
+app-icon*.png
+app-icon.json
 *.pfx
 *.key
 WINDOWS_CERT_PFX.txt

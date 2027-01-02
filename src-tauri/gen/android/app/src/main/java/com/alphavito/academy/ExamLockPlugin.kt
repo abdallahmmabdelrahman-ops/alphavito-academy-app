@@ -23,10 +23,13 @@ import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import android.webkit.WebView
@@ -79,7 +82,10 @@ class ExamArgs {
 }
 
 @TauriPlugin
-class ExamLockPlugin(private val activity: Activity) : Plugin(activity) {
+class ExamLockPlugin(first: Activity) : Plugin(first) {
+  // The window the student sees. Android can build a new one while the app runs (a new font size, display size,
+  // language or wallpaper colours); attach() then moves the lock over to it.
+  private var activity: Activity = first
   private val alias = "alphavito-exam-key"
   private var webView: WebView? = null
 
@@ -103,7 +109,45 @@ class ExamLockPlugin(private val activity: Activity) : Plugin(activity) {
 
   override fun load(webView: WebView) {
     this.webView = webView
-    (activity as AppCompatActivity).onBackPressedDispatcher.addCallback(activity, backBlock)
+    current = this
+    // The window may have been rebuilt before the page was ready: use the one the page is in.
+    (webView.context as? AppCompatActivity)?.let { activity = it }
+    (activity as AppCompatActivity).let { it.onBackPressedDispatcher.addCallback(it, backBlock) }
+  }
+
+  /** Android rebuilt the window: everything from here on applies to the new window and its page, never to the old ones. */
+  private fun attach(newActivity: AppCompatActivity, newWebView: WebView) {
+    if (newActivity === activity && newWebView === webView) return
+    val old = webView
+    activity = newActivity
+    webView = newWebView
+    // Tauri's own back button handling stays on the first window, so the new one gets its own. backBlock comes last
+    // and so wins during an exam.
+    newActivity.onBackPressedDispatcher.addCallback(newActivity, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        if (newWebView.canGoBack()) {
+          newWebView.goBack()
+        } else {
+          isEnabled = false
+          newActivity.onBackPressedDispatcher.onBackPressed()
+          isEnabled = true
+        }
+      }
+    })
+    newActivity.onBackPressedDispatcher.addCallback(newActivity, backBlock)
+    // The new page starts at the opening screen, which ends the exam lock as any page outside the exam does.
+    // Until then the new window is locked like the old one.
+    if (inExam) lockWindow()
+    if (old != null && old !== newWebView) {
+      // Not at once: the old page may still be sending its "left the exam" report.
+      Handler(Looper.getMainLooper()).postDelayed({
+        try {
+          old.stopLoading()
+          (old.parent as? ViewGroup)?.removeView(old)
+          old.destroy()
+        } catch (e: Exception) {}
+      }, 2000)
+    }
   }
 
   // ---------- identity and key ----------
@@ -325,13 +369,7 @@ class ExamLockPlugin(private val activity: Activity) : Plugin(activity) {
     captureJs = args.captureJs
     home = args.home
     reportedMultiWindow = false
-    val w = activity.window
-    w.addFlags(WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    if (Build.VERSION.SDK_INT >= 31) w.setHideOverlayWindows(true)
-    if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(false)
-    val bars = WindowCompat.getInsetsController(w, w.decorView)
-    bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-    bars.hide(WindowInsetsCompat.Type.systemBars())
+    lockWindow()
     backBlock.isEnabled = true
     clearClipboard()
     clipboard().addPrimaryClipChangedListener(clipboardWatch)
@@ -353,6 +391,17 @@ class ExamLockPlugin(private val activity: Activity) : Plugin(activity) {
       return
     }
     pin()
+  }
+
+  /** No screenshots, no floating windows, full screen. */
+  private fun lockWindow() {
+    val w = activity.window
+    w.addFlags(WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    if (Build.VERSION.SDK_INT >= 31) w.setHideOverlayWindows(true)
+    if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(false)
+    val bars = WindowCompat.getInsetsController(w, w.decorView)
+    bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    bars.hide(WindowInsetsCompat.Type.systemBars())
   }
 
   private fun endExam() {
@@ -452,7 +501,7 @@ class ExamLockPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun clipboard(): ClipboardManager =
-    activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    activity.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
   private fun clearClipboard() {
     val c = clipboard()
@@ -471,6 +520,8 @@ class ExamLockPlugin(private val activity: Activity) : Plugin(activity) {
     clearClipboard()
     val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
     bars.hide(WindowInsetsCompat.Type.systemBars())
+    // A rebuilt window whose page is not there yet: that page starts at the opening screen, outside the exam.
+    if (activity !== this.activity) return
     // Accessibility apps switched on during the exam, or the app unpinned: leave the exam.
     val readers = screenReaders()
     if (readers.isNotEmpty()) {
@@ -486,9 +537,20 @@ class ExamLockPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
+    // The web view reads the phone's font size only when it is made.
+    webView?.settings?.textZoom = (newConfig.fontScale * 100).toInt()
     if (inExam && activity.isInMultiWindowMode && !reportedMultiWindow) {
       reportedMultiWindow = true
       eval(leftJs)
+    }
+  }
+
+  companion object {
+    private var current: ExamLockPlugin? = null
+
+    /** Called by MainActivity for every page view it gets, on the main thread. The first one comes before load(). */
+    fun onPageView(activity: AppCompatActivity, webView: WebView) {
+      current?.attach(activity, webView)
     }
   }
 }

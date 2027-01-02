@@ -43,6 +43,8 @@ mod android;
 
 use sha2::{Digest, Sha256};
 use tauri::webview::PageLoadEvent;
+#[cfg(not(target_os = "macos"))]
+use tauri::window::Color;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 #[cfg(desktop)]
 use tauri_plugin_updater::UpdaterExt;
@@ -61,6 +63,9 @@ const ALLOWED_HOSTS: &[&str] = &[
 ];
 
 static IN_EXAM: AtomicBool = AtomicBool::new(false);
+/// True once the academy itself is on screen, after the app's own opening page.
+#[cfg(not(target_os = "macos"))]
+static OPENED: AtomicBool = AtomicBool::new(false);
 /// True while the app's own exam-start message is on screen (it takes focus from the exam window).
 static DIALOG: AtomicBool = AtomicBool::new(false);
 
@@ -553,7 +558,7 @@ async fn install_update(app: &AppHandle) -> Result<bool, String> {
     match updater.check().await {
         Ok(Some(update)) => {
             let version = update.version.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '.'), "");
-            set_status(app, &format!("Installing update {version}…"));
+            set_status(app, &format!("Installing update {version}… / جارٍ تثبيت التحديث {version}…"));
             // `download` checks the file's signature against the Alphavito update key.
             let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
             #[cfg(windows)]
@@ -1102,6 +1107,9 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .inner_size(1280.0, 800.0)
         .min_inner_size(900.0, 600.0)
         .maximized(true);
+    // The opening page is black, so the empty window before it is black too, not a white flash.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.background_color(Color(0x1b, 0x1b, 0x1e, 255));
     let w = builder
         .user_agent(&user_agent())
         .initialization_script(LOCKDOWN_JS)
@@ -1116,6 +1124,13 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .on_page_load(move |w, payload| {
             if payload.event() == PageLoadEvent::Finished {
                 if let Some(main) = handle.get_webview_window(w.label()) {
+                    // Back to the usual white behind web pages: a page that sets no colour of its own has black text.
+                    #[cfg(not(target_os = "macos"))]
+                    if matches!(payload.url().host_str(), Some("tauri.localhost") | Some("localhost")) {
+                        OPENED.store(false, Ordering::SeqCst);
+                    } else if !OPENED.swap(true, Ordering::SeqCst) {
+                        let _ = main.set_background_color(Some(Color(255, 255, 255, 255)));
+                    }
                     // On Android the lock (and its "pin this app" step) starts on the exam paper itself, never on a
                     // page that answers a form such as /exam/start: pinning can make Android load the page again,
                     // and it cannot show a form's answer twice (net::ERR_CACHE_MISS).
@@ -1173,6 +1188,15 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running Alphavito Academy")
         .run(|_app, _event| {
+            // Leaving with Android's back button: end at once. An ordinary exit also unloads the phone's graphics
+            // library while the web view is still using it, and Android then reports that the app crashed.
+            #[cfg(target_os = "android")]
+            if let tauri::RunEvent::Exit = _event {
+                extern "C" {
+                    fn _exit(code: i32) -> !;
+                }
+                unsafe { _exit(0) }
+            }
             // Command-Q (or Quit in the Dock menu) during an exam on macOS.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::ExitRequested { api, .. } = _event {

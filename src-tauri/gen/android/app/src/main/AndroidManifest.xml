@@ -13,7 +13,7 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
         <activity
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|layoutDirection|fontScale|fontWeightAdjustment|grammaticalGender|colorMode|mcc|mnc|navigation|touchscreen"
             android:launchMode="singleTask"
             android:resizeableActivity="false"
             android:label="@string/main_activity_title"
