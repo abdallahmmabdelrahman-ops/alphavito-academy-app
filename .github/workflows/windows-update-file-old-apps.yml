@@ -1,0 +1,49 @@
+name: Give Windows apps before 1.2.3 the update file
+
+# Run by hand. Apps before 1.2.3 look for updates in this repository's own latest release, not in
+# alphavito-academy-downloads. This copies the signed Windows update file that is already published
+# there into the same release here and points this release's latest.json at it. Releases made after
+# 1.2.7 hold the file in both places already. Without "publish" it only checks, and changes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published version (for example 1.2.7)"
+        required: true
+      publish:
+        description: "Publish it to students (otherwise only check)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    env:
+      TAG: v${{ inputs.version }}
+      NAME: Alphavito.Academy_${{ inputs.version }}_x64-update.exe
+      SRC: ${{ github.repository_owner }}/alphavito-academy-downloads
+      DST: ${{ github.repository }}
+      PUBLISH: ${{ inputs.publish }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Copy the file and point latest.json at it
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [ "$(gh api "repos/$DST/releases/latest" --jq .tag_name)" = "$TAG" ]
+          mkdir src dst out
+          gh release download "$TAG" --repo "$SRC" --pattern latest.json --pattern "$NAME" --pattern "$NAME.sig" --dir src
+          gh release download "$TAG" --repo "$DST" --pattern latest.json --dir dst
+          sig="$(cat "src/$NAME.sig")"
+          [ "$(jq -r '.platforms["windows-x86_64"].signature' src/latest.json)" = "$sig" ]
+          url="https://github.com/$DST/releases/download/$TAG/$NAME"
+          jq --arg s "$sig" --arg u "$url" '.platforms |= with_entries(if (.key | startswith("windows-x86_64")) then .value = {signature: $s, url: $u} else . end)' dst/latest.json > out/latest.json
+          diff dst/latest.json out/latest.json || true
+          sha256sum "src/$NAME"
+          [ "$PUBLISH" = "true" ] || { echo "Checked only; nothing was changed."; exit 0; }
+          # The file first, so that latest.json never points at a missing one.
+          gh release upload "$TAG" "src/$NAME" "src/$NAME.sig" --repo "$DST" --clobber
+          gh release upload "$TAG" out/latest.json --repo "$DST" --clobber
