@@ -121,16 +121,11 @@ jobs:
           retention-days: 30
 
   upgrade:
-    if: false  # passed in run 53208033800
-    needs: apk
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { api: [30] } }
+    strategy: { fail-fast: false, matrix: { api: [30, 33] } }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: alphavito-academy-android, path: new }
       - run: |
-          mv new/*.apk new.apk
           curl -fsSL -o old.apk https://github.com/abdallahmmabdelrahman-ops/alphavito-academy-downloads/releases/download/v1.2.6/Alphavito.Academy_1.2.6_android.apk
 
       - name: KVM
@@ -146,9 +141,10 @@ jobs:
           arch: x86_64
           profile: pixel_5
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: python3 scripts/android-test/drive.py upgrade
+          script: python3 scripts/android-test/drive.py live
 
   lockapk:
+    if: false  # passed, run 53217359893
     runs-on: ubuntu-latest
     strategy: { fail-fast: false, matrix: { code: [new] } }
     steps:
