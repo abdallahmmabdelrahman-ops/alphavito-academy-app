@@ -10,11 +10,18 @@ $p = Start-Process .\setup.exe '/S' -PassThru -Wait; "INSTALL $From exit $($p.Ex
 $exe = @("$env:ProgramFiles\Alphavito Academy\alphavito-academy.exe", "$env:LOCALAPPDATA\Alphavito Academy\alphavito-academy.exe") | ? { Test-Path $_ } | select -First 1
 "EXE $exe $((Get-Item $exe).VersionInfo.FileVersion)"
 $pol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-if ($Mode -eq 'allowed') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 0 }  # as if Yes were always chosen
+if ($Mode -in 'allowed','killed') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 0 }  # as if Yes were always chosen
 if ($Mode -in 'noanswer','ok','yes','standard') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 5; Set-ItemProperty $pol PromptOnSecureDesktop 0 }  # an ordinary PC: Windows asks; on this desktop so that it can be seen
+if ($Mode -eq 'denyuser') { Set-ItemProperty $pol ConsentPromptBehaviorUser 0 }  # company rule: no permission question, just no
+if ($Mode -eq 'blocktemp') {  # company rule: nothing may start from the temporary folder
+  Set-ItemProperty $pol ConsentPromptBehaviorAdmin 5; Set-ItemProperty $pol PromptOnSecureDesktop 0
+  $c = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers'; New-Item "$c\0\Paths\{11111111-2222-3333-4444-555555555555}" -Force | Out-Null
+  Set-ItemProperty $c DefaultLevel 0x40000 -Type DWord; Set-ItemProperty $c TransparentEnabled 1 -Type DWord; Set-ItemProperty $c PolicyScope 0 -Type DWord; Set-ItemProperty $c ExecutableTypes @('EXE') -Type MultiString
+  Set-ItemProperty "$c\0\Paths\{11111111-2222-3333-4444-555555555555}" ItemData 'C:\Users\student\AppData\Local\Temp\*'; Set-ItemProperty "$c\0\Paths\{11111111-2222-3333-4444-555555555555}" SaferFlags 0 -Type DWord }
+if ($Mode -eq 'killed') { Start-Process pwsh '-NoProfile -Command "while(1){ Get-Process | ? { $_.Name -like ''Alphavito Academy* setup'' -or $_.Name -eq ''Alphavito Academy setup'' } | Stop-Process -Force -EA SilentlyContinue; Start-Sleep -Milliseconds 150 }"' -WindowStyle Hidden }  # security software that stops the setup
 "whoami sid: $((whoami /user /fo csv | ConvertFrom-Csv).SID)"
 $pw = 'Av!' + [guid]::NewGuid().ToString('N').Substring(0, 14); $sec = ConvertTo-SecureString $pw -AsPlainText -Force
-New-LocalUser student -Password $sec | Out-Null; if ($Mode -ne 'standard') { Add-LocalGroupMember Administrators student }; Add-LocalGroupMember Users student -EA SilentlyContinue
+New-LocalUser student -Password $sec | Out-Null; if ($Mode -notin 'standard','denyuser') { Add-LocalGroupMember Administrators student }; Add-LocalGroupMember Users student -EA SilentlyContinue
 $cred = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\student", $sec)
 Start-Process cmd.exe '/c exit' -Credential $cred -LoadUserProfile -WorkingDirectory C:\ -Wait; sleep 3; "profile: $(Test-Path C:\Users\student\AppData\Local)"
 function Open-App([string]$File, [string]$Arg = '') {  # with the student's own folders, as at a normal sign-in
@@ -38,5 +45,5 @@ for ($o = 1; $o -le $Opens; $o++) {
     if ($Mode -eq 'yes' -and -not $said -and (Get-Process consent -EA SilentlyContinue)) { python scripts/android-test/shot.py "ask$o" 800; sleep 1; $ws = New-Object -ComObject WScript.Shell; [void]$ws.AppActivate((Get-Process consent)[0].Id); sleep 1; $ws.SendKeys('%y'); $said = $true; "answered Yes; front=$(Front)" } if ($n -ne $last) { "t=$($t+3)s $n"; $last = $n; python scripts/android-test/shot.py "open$o-$($t+3)" 640 } }
   "FRONT AT END: $(Front)"; "AFTER OPEN $o : version $(Ver) file $((Get-Item $exe).VersionInfo.FileVersion) running $([bool](Get-Process alphavito-academy -EA SilentlyContinue))"; python scripts/android-test/shot.py "open$o-end" 700
 }
-Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$start; Level=1,2,3} -EA SilentlyContinue | ? { $_.Message -match 'alphavito|setup' } | select -First 12 | % { "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message -replace '\s+',' ')".Substring(0, [Math]::Min(900, "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message -replace '\s+',' ')".Length)) }
+Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$start; Level=1,2,3} -EA SilentlyContinue | ? { $_.Message -match 'alphavito|setup' -or $_.ProviderName -match 'SoftwareRestriction' } | select -First 12 | % { "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message -replace '\s+',' ')".Substring(0, [Math]::Min(900, "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message -replace '\s+',' ')".Length)) }
 Get-ChildItem $env:TEMP -Filter 'alphavito*' | % { "TEMP $($_.FullName)" }
