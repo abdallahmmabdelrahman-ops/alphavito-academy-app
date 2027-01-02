@@ -19,6 +19,11 @@ if ($Mode -eq 'blocktemp') {  # company rule: nothing may start from the tempora
   Set-ItemProperty $c DefaultLevel 0x40000 -Type DWord; Set-ItemProperty $c TransparentEnabled 1 -Type DWord; Set-ItemProperty $c PolicyScope 0 -Type DWord; Set-ItemProperty $c ExecutableTypes @('EXE') -Type MultiString
   Set-ItemProperty "$c\0\Paths\{11111111-2222-3333-4444-555555555555}" ItemData 'C:\Users\student\AppData\Local\Temp\*'; Set-ItemProperty "$c\0\Paths\{11111111-2222-3333-4444-555555555555}" SaferFlags 0 -Type DWord }
 if ($Mode -eq 'killed') { Start-Process pwsh '-NoProfile -Command "while(1){ Get-Process | ? { $_.Name -like ''Alphavito Academy* setup'' -or $_.Name -eq ''Alphavito Academy setup'' } | Stop-Process -Force -EA SilentlyContinue; Start-Sleep -Milliseconds 150 }"' -WindowStyle Hidden }  # security software that stops the setup
+if ($Mode -eq 'sac') {  # like Smart App Control: Windows' code integrity refuses programs from the student's folders
+  Set-ItemProperty $pol ConsentPromptBehaviorAdmin 0
+  $x = "$env:RUNNER_TEMP\deny.xml"; $m = "$env:RUNNER_TEMP\pol.xml"
+  powershell -NoProfile -Command "`$r = New-CIPolicyRule -Deny -FilePathRule 'C:\Users\student\AppData\Local\Temp\*'; New-CIPolicy -MultiplePolicyFormat -FilePath '$x' -Rules `$r -UserPEs; Merge-CIPolicy -OutputFilePath '$m' -PolicyPaths 'C:\Windows\schemas\CodeIntegrity\ExamplePolicies\AllowAll.xml','$x' | Out-Null; Set-CIPolicyIdInfo -FilePath '$m' -PolicyName avtest -ResetPolicyID; Set-RuleOption -FilePath '$m' -Option 0; Set-RuleOption -FilePath '$m' -Option 18; Set-RuleOption -FilePath '$m' -Option 3 -Delete; Set-RuleOption -FilePath '$m' -Option 6; ConvertFrom-CIPolicy '$m' '$env:RUNNER_TEMP\pol.cip'"
+  CiTool.exe --update-policy "$env:RUNNER_TEMP\pol.cip" -json | Select -First 5 }
 "whoami sid: $((whoami /user /fo csv | ConvertFrom-Csv).SID)"
 $pw = 'Av!' + [guid]::NewGuid().ToString('N').Substring(0, 14); $sec = ConvertTo-SecureString $pw -AsPlainText -Force
 New-LocalUser student -Password $sec | Out-Null; if ($Mode -notin 'standard','denyuser') { Add-LocalGroupMember Administrators student }; Add-LocalGroupMember Users student -EA SilentlyContinue
@@ -58,3 +63,4 @@ for ($o = 1; $o -le $Opens; $o++) {
 }
 Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$start; Level=1,2,3} -EA SilentlyContinue | ? { $_.Message -match 'alphavito|setup' -or $_.ProviderName -match 'SoftwareRestriction' } | select -First 12 | % { "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message -replace '\s+',' ')".Substring(0, [Math]::Min(900, "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message -replace '\s+',' ')".Length)) }
 Get-ChildItem $env:TEMP -Filter 'alphavito*' | % { "TEMP $($_.FullName)" }
+if ($Mode -eq 'sac') { Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; StartTime=$start} -EA SilentlyContinue | ? { $_.Id -in 3077, 3033 } | select -First 4 | % { "EVENT $($_.Id) $(($_.Message -replace '\s+',' ').Substring(0, 330))" } }
