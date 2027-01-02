@@ -9,9 +9,10 @@ jobs:
         with: { name: old, path: old, run-id: 53278461590, github-token: "${{ github.token }}" }
       - shell: pwsh
         run: |
+          $ErrorActionPreference = "Continue"
           $m = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
           Start-Service WinDefend -ErrorAction SilentlyContinue
-          Set-MpPreference -ExclusionPath @() ; (Get-MpPreference).ExclusionPath | % { Remove-MpPreference -ExclusionPath $_ }
+          (Get-MpPreference).ExclusionPath | % { Remove-MpPreference -ExclusionPath $_ }
           & $m -SignatureUpdate; Get-MpComputerStatus | fl AntivirusEnabled,AntivirusSignatureLastUpdated,AMServiceEnabled
           Get-ChildItem old/srv/*.exe | % { & $m -Scan -ScanType 3 -File $_.FullName -DisableRemediation; "SCAN $($_.Name) exit $LASTEXITCODE" }
           [IO.File]::WriteAllText("$pwd\eicar.txt", ('X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'))
