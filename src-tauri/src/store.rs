@@ -9,7 +9,7 @@
 use std::sync::mpsc;
 use tauri::AppHandle;
 use windows::ApplicationModel::{Package, PackageSignatureKind};
-use windows::core::Interface;
+use windows::core::{AgileReference, Interface};
 use windows::Services::Store::{StoreContext, StorePackageUpdateState};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::IInitializeWithWindow;
@@ -64,7 +64,11 @@ pub fn update(app: &AppHandle, owner: isize) -> Result<bool, String> {
     if updates.Size().map_err(|e| e.message().to_string())? == 0 {
         return Ok(false);
     }
+    // The list of updates is a COM object that the windows crate does not let cross threads, so
+    // hand it to the UI thread through an agile reference.
+    let updates = AgileReference::new(&updates).map_err(|e| e.message().to_string())?;
     let pending = on_main(app, move || {
+        let updates = updates.resolve().map_err(|e| e.message().to_string())?;
         ctx.RequestDownloadAndInstallStorePackageUpdatesAsync(&updates)
             .map_err(|e| e.message().to_string())
     })?;
