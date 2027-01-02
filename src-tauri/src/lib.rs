@@ -603,6 +603,11 @@ fn run_windows_installer(app: &AppHandle, version: &str, bytes: &[u8]) -> Result
         if err == ERROR_CANCELLED {
             return Err("USER:The update was not installed because No was chosen in Windows' permission box. Press Try again and choose Yes. / لم يُثبَّت التحديث لأنه تم اختيار No في نافذة الإذن. اضغط Try again واختر Yes.".into());
         }
+        // Smart App Control or a company rule refused the file (ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION and its
+        // relatives, ERROR_ACCESS_DISABLED_BY_POLICY, ERROR_VIRUS_INFECTED). Trying again cannot help.
+        if (4550..=4559).contains(&err) || err == 1260 || err == 225 {
+            return Err(format!("USER:Windows blocked the update ({err}). Smart App Control, security software or a company rule does not allow it on this computer. Leave that protection on and write to the academy. / منع ويندوز التحديث ({err}). ميزة Smart App Control أو برنامج حماية أو قاعدة في جهة عملك لا تسمح به على هذا الجهاز. اترك هذه الحماية مفعّلة وراسل الأكاديمية."));
+        }
         return Err(format!("USER:The update installer could not start (Windows error {err}). Press Try again, or install the app again from the academy website."));
     }
     // The installer closes any running copy itself, but leave first so it can replace the files.
