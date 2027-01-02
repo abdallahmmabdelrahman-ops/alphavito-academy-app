@@ -36,6 +36,17 @@ Add-Type -MemberDefinition $sig -Name W -Namespace U
 function Front { $p = 0; $h = [U.W]::GetForegroundWindow(); [void][U.W]::GetWindowThreadProcessId($h, [ref]$p); $b = New-Object Text.StringBuilder 200; [void][U.W]::GetWindowText($h, $b, 200); "$((Get-Process -Id $p -EA SilentlyContinue).Name):'$b'" }
 function Level { Get-Process alphavito-academy -EA SilentlyContinue | % { $o = whoami /groups > $null; "pid $($_.Id)" } }
 if ($Mode -eq 'over') { "---- the new setup file is run by hand over $From"; Invoke-WebRequest ($dl -replace [regex]::Escape($From), '1.2.7') -OutFile "C:\Users\Public\new-setup.exe"; Open-App "C:\Users\Public\new-setup.exe" '/P'; sleep 25; "AFTER SETUP $(Ver)"; $Opens = 2 }
+if ($Mode -in 'stuck','stucksame') {  # the real Windows setting: the question comes on its own dimmed screen. Then the setup is run by hand.
+  Set-ItemProperty $pol ConsentPromptBehaviorAdmin 5; Set-ItemProperty $pol PromptOnSecureDesktop $(if ($Mode -eq 'stuck') { 1 } else { 0 })
+  Invoke-WebRequest ($dl -replace [regex]::Escape($From), '1.2.7') -OutFile "C:\Users\Public\new-setup.exe"
+  function Look([string]$n) { "LOOK $n : $(Ver) | front=$(Front) | $((Get-CimInstance Win32_Process | ? { $_.Name -match 'alphavito|setup|installer' -or $_.Name -eq 'consent.exe' } | % { "$($_.Name)[$($_.ProcessId)] $($_.CreationDate.ToString('HH:mm:ss'))" }) -join ' || ')"; python scripts/android-test/shot.py "$n" 640 }
+  "---- setup by hand, nothing else open"; Open-App "C:\Users\Public\new-setup.exe"; sleep 10; Look "clean"
+  Get-Process consent -EA SilentlyContinue | Stop-Process -Force; sleep 3; Look "clean-answered-no"
+  foreach ($k in 1..2) { "---- old app opened, time $k"; Open-App $exe; sleep 15; Look "old$k" }
+  "---- setup by hand while the old question waits"; Open-App "C:\Users\Public\new-setup.exe"; sleep 15; Look "hand-1"; sleep 20; Look "hand-2"
+  "---- everything ended, as after a restart; setup by hand"; Get-Process consent, alphavito-academy, new-setup -EA SilentlyContinue | Stop-Process -Force; sleep 5; Look "ended"; Open-App "C:\Users\Public\new-setup.exe"; sleep 12; Look "hand-after"
+  $Opens = 0
+}
 for ($o = 1; $o -le $Opens; $o++) {
   "---- OPEN $o"; if (-not (Get-Process alphavito-academy -EA SilentlyContinue)) { Open-App $exe } else { "still open from before: closing it"; Stop-Process -Name alphavito-academy -Force; sleep 3; Open-App $exe }
   $last = ''; $said = $false

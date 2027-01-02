@@ -4,7 +4,7 @@ permissions: { contents: read }
 jobs:
   win:
     runs-on: windows-2025
-    strategy: { fail-fast: false, matrix: { from: [1.0.0, 1.1.0, 1.2.0, 1.2.2], mode: [noanswer, allowed] } }
+    strategy: { fail-fast: false, matrix: { from: [1.2.2, 1.2.3], mode: [stuck, stucksame] } }
     env: { PYTHONUTF8: "1" }
     steps:
       - uses: actions/checkout@v4
