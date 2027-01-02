@@ -17,7 +17,9 @@
 #[cfg(windows)]
 mod win {
     use std::ffi::{OsStr, OsString};
+    use std::io::{Read, Write};
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, HWND};
     use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
@@ -25,6 +27,7 @@ mod win {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     static SETUP: &[u8] = include_bytes!(env!("SETUP_EXE"));
+    const FILE_SHARE_READ: u32 = 1;
     const TITLE: &str = "Alphavito Academy";
 
     fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
@@ -90,18 +93,30 @@ mod win {
         }
     }
 
-    fn unpack() -> std::io::Result<(PathBuf, PathBuf)> {
-        let dir = std::env::temp_dir().join(format!("alphavito-academy-setup-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    /// Writes the setup to a new folder. The returned handle stays open until the end: with it, no other
+    /// program can change or replace the file between writing it and Windows' permission box.
+    fn unpack() -> std::io::Result<(PathBuf, PathBuf, std::fs::File)> {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("alphavito-academy-setup-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&dir)?;
         let file = dir.join("Alphavito Academy setup.exe");
-        std::fs::write(&file, SETUP)?;
-        Ok((dir, file))
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).share_mode(FILE_SHARE_READ).open(&file)?;
+        f.write_all(SETUP)?;
+        f.sync_all()?;
+        drop(f); // Windows does not start a file that is open for writing.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&file)?;
+        let mut now = Vec::new();
+        (&held).read_to_end(&mut now)?;
+        if now != SETUP {
+            return Err(std::io::Error::other("the file was changed"));
+        }
+        Ok((dir, file, held))
     }
 
     pub fn main() {
         // What the app asked for (/P /UPDATE /R ...) goes on to the setup.
         let args = std::env::args_os().skip(1).map(quote).collect::<Vec<_>>().join(" ");
-        let (dir, setup) = match unpack() {
+        let (dir, setup, held) = match unpack() {
             Ok(x) => x,
             Err(e) => {
                 say(0 as _, &format!("The update could not be unpacked ({e}). Download the app again from the academy website.\n\nتعذّر تجهيز التحديث. نزّل التطبيق مرة أخرى من موقع الأكاديمية."), MB_OK);
@@ -136,6 +151,7 @@ mod win {
                 }
             }
         }
+        drop(held);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
