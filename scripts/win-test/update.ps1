@@ -15,7 +15,10 @@ if ($Mode -in 'noanswer','yes','standard') { Set-ItemProperty $pol ConsentPrompt
 $pw = 'Av!' + [guid]::NewGuid().ToString('N').Substring(0, 14); $sec = ConvertTo-SecureString $pw -AsPlainText -Force
 New-LocalUser student -Password $sec | Out-Null; if ($Mode -ne 'standard') { Add-LocalGroupMember Administrators student }; Add-LocalGroupMember Users student -EA SilentlyContinue
 $cred = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\student", $sec)
-function Open-App([string]$File, [string]$Arg = '') { if ($Arg) { Start-Process $File $Arg -Credential $cred -WorkingDirectory C:\ } else { Start-Process $File -Credential $cred -WorkingDirectory C:\ } }
+Start-Process cmd.exe '/c exit' -Credential $cred -LoadUserProfile -WorkingDirectory C:\ -Wait; sleep 3; "profile: $(Test-Path C:\Users\student\AppData\Local)"
+function Open-App([string]$File, [string]$Arg = '') {  # with the student's own folders, as at a normal sign-in
+  Set-Content C:\Users\Public\open.cmd "@echo off`r`nset USERPROFILE=C:\Users\student`r`nset LOCALAPPDATA=C:\Users\student\AppData\Local`r`nset APPDATA=C:\Users\student\AppData\Roaming`r`nset TEMP=C:\Users\student\AppData\Local\Temp`r`nset TMP=C:\Users\student\AppData\Local\Temp`r`nset USERNAME=student`r`nmkdir %TEMP% 2>nul`r`nstart `"`" `"$File`" $Arg`r`n"
+  Start-Process cmd.exe '/c C:\Users\Public\open.cmd' -Credential $cred -LoadUserProfile -WorkingDirectory C:\ -WindowStyle Hidden }
 function Open-App-Old([string]$File, [string]$Arg = '') {  # as an ordinary student starts it: without administrator rights
   $a = if ($Arg) { New-ScheduledTaskAction -Execute $File -Argument $Arg } else { New-ScheduledTaskAction -Execute $File }
   Register-ScheduledTask -TaskName av -Force -Action $a -Principal (New-ScheduledTaskPrincipal -UserId (whoami) -LogonType Interactive -RunLevel Limited) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null
