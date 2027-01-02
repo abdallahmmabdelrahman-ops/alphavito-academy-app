@@ -10,8 +10,13 @@ $p = Start-Process .\setup.exe '/S' -PassThru -Wait; "INSTALL $From exit $($p.Ex
 $exe = @("$env:ProgramFiles\Alphavito Academy\alphavito-academy.exe", "$env:LOCALAPPDATA\Alphavito Academy\alphavito-academy.exe") | ? { Test-Path $_ } | select -First 1
 "EXE $exe $((Get-Item $exe).VersionInfo.FileVersion)"
 $pol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-if ($Mode -in 'noanswer','yes') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 5; Set-ItemProperty $pol PromptOnSecureDesktop 0 }  # an ordinary PC: Windows asks; on this desktop so that it can be seen
-function Open-App([string]$File, [string]$Arg = '') {  # as an ordinary student starts it: without administrator rights
+if ($Mode -in 'noanswer','yes','standard') { Set-ItemProperty $pol ConsentPromptBehaviorAdmin 5; Set-ItemProperty $pol PromptOnSecureDesktop 0 }  # an ordinary PC: Windows asks; on this desktop so that it can be seen
+"whoami sid: $((whoami /user /fo csv | ConvertFrom-Csv).SID)"
+$pw = 'Av!' + [guid]::NewGuid().ToString('N').Substring(0, 14); $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+New-LocalUser student -Password $sec | Out-Null; if ($Mode -ne 'standard') { Add-LocalGroupMember Administrators student }; Add-LocalGroupMember Users student -EA SilentlyContinue
+$cred = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\student", $sec)
+function Open-App([string]$File, [string]$Arg = '') { if ($Arg) { Start-Process $File $Arg -Credential $cred -WorkingDirectory C:\ } else { Start-Process $File -Credential $cred -WorkingDirectory C:\ } }
+function Open-App-Old([string]$File, [string]$Arg = '') {  # as an ordinary student starts it: without administrator rights
   $a = if ($Arg) { New-ScheduledTaskAction -Execute $File -Argument $Arg } else { New-ScheduledTaskAction -Execute $File }
   Register-ScheduledTask -TaskName av -Force -Action $a -Principal (New-ScheduledTaskPrincipal -UserId (whoami) -LogonType Interactive -RunLevel Limited) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null
   Start-ScheduledTask av }
@@ -19,11 +24,11 @@ $sig = '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindo
 Add-Type -MemberDefinition $sig -Name W -Namespace U
 function Front { $p = 0; $h = [U.W]::GetForegroundWindow(); [void][U.W]::GetWindowThreadProcessId($h, [ref]$p); $b = New-Object Text.StringBuilder 200; [void][U.W]::GetWindowText($h, $b, 200); "$((Get-Process -Id $p -EA SilentlyContinue).Name):'$b'" }
 function Level { Get-Process alphavito-academy -EA SilentlyContinue | % { $o = whoami /groups > $null; "pid $($_.Id)" } }
-if ($Mode -eq 'over') { "---- the new setup file is run by hand over $From"; Invoke-WebRequest ($dl -replace [regex]::Escape($From), '1.2.7') -OutFile "$env:TEMP\new-setup.exe"; Open-App "$env:TEMP\new-setup.exe" '/P'; sleep 25; "AFTER SETUP $(Ver)"; $Opens = 2 }
+if ($Mode -eq 'over') { "---- the new setup file is run by hand over $From"; Invoke-WebRequest ($dl -replace [regex]::Escape($From), '1.2.7') -OutFile "C:\Users\Public\new-setup.exe"; Open-App "C:\Users\Public\new-setup.exe" '/P'; sleep 25; "AFTER SETUP $(Ver)"; $Opens = 2 }
 for ($o = 1; $o -le $Opens; $o++) {
   "---- OPEN $o"; if (-not (Get-Process alphavito-academy -EA SilentlyContinue)) { Open-App $exe } else { "still open from before: closing it"; Stop-Process -Name alphavito-academy -Force; sleep 3; Open-App $exe }
   $last = ''; $said = $false
-  for ($t = 0; $t -lt $(if ($Mode -eq "noanswer") { 165 } else { 60 }); $t += 3) { sleep 3; $n = "$(Ver) | front=$(Front) | $(Procs)";
+  for ($t = 0; $t -lt $(if ($Mode -in "noanswer","standard") { 165 } else { 75 }); $t += 3) { sleep 3; $n = "$(Ver) | front=$(Front) | $(Procs)";
     if ($Mode -eq 'yes' -and -not $said -and (Get-Process consent -EA SilentlyContinue)) { python scripts/android-test/shot.py "ask$o" 800; sleep 1; $ws = New-Object -ComObject WScript.Shell; [void]$ws.AppActivate((Get-Process consent)[0].Id); sleep 1; $ws.SendKeys('%y'); $said = $true; "answered Yes; front=$(Front)" } if ($n -ne $last) { "t=$($t+3)s $n"; $last = $n; python scripts/android-test/shot.py "open$o-$($t+3)" 640 } }
   "AFTER OPEN $o : version $(Ver) file $((Get-Item $exe).VersionInfo.FileVersion) running $([bool](Get-Process alphavito-academy -EA SilentlyContinue))"; python scripts/android-test/shot.py "open$o-end" 700
 }
